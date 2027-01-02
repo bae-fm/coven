@@ -90,7 +90,7 @@ fn invites() -> Vec<InviteStorage> {
             )
             .unwrap(),
         ),
-        InviteStorage::OwnComputer {
+        InviteStorage::Kept {
             invitation: StorageInvitation::for_account(own_computer()).unwrap(),
             maker: MemberId(uuid::Uuid::from_bytes([9; 16])),
             signature: Signature::from_bytes([3; 64]),
@@ -118,8 +118,8 @@ fn every_providers_invite_round_trips_canonically() {
                 (expected, actual)
             }
             (
-                InviteStorage::OwnComputer { invitation: expected, .. },
-                InviteStorage::OwnComputer { invitation: actual, maker, signature },
+                InviteStorage::Kept { invitation: expected, .. },
+                InviteStorage::Kept { invitation: actual, maker, signature },
             ) => {
                 assert_eq!(maker.0.as_bytes(), &[9; 16]);
                 assert_eq!(signature.as_bytes(), &[3; 64]);
@@ -176,7 +176,7 @@ fn the_provider_fixes_what_follows_the_location() {
         let bytes = coven_format::code_fields::pack(|out| match invite {
             InviteStorage::Account(invitation)
             | InviteStorage::S3 { invitation, .. }
-            | InviteStorage::OwnComputer { invitation, .. } => invitation.location().pack(out),
+            | InviteStorage::Kept { invitation, .. } => invitation.location().pack(out),
         })
         .unwrap();
         bytes.as_bytes().len()

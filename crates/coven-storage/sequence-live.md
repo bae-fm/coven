@@ -6,6 +6,8 @@ never print credential values. Run under the shared Cargo test lane lock.
 - S3: `COVEN_LIVE_S3_ENV=<file> COVEN_LIVE_S3_PROFILE=<name> cargo test -p coven-storage s3_live_sequence -- --ignored --nocapture`
 - Dropbox: `COVEN_LIVE_DROPBOX_ENV=<owner-file> COVEN_LIVE_DROPBOX_B_ENV=<recipient-file> cargo test -p coven-storage dropbox_live_sequence -- --ignored --nocapture`
 - OneDrive: `COVEN_LIVE_ONEDRIVE_ENV=<owner-file> COVEN_LIVE_ONEDRIVE_B_ENV=<recipient-file> cargo test -p coven-storage onedrive_live_sequence -- --ignored --nocapture`
+- A storage service: `COVEN_LIVE_SERVICE_ENV=<file> cargo test -p coven-storage service_live_sequence -- --ignored --nocapture`,
+  with the settings of [Appendix E.14](../../spec/coven.md#e14-a-storage-service).
 - CloudKit: the signed host's `single` role in [cloudkit-live.md](cloudkit-live.md#create-once-race).
 
 Slot races use `seq/<n>`, with 200 two-writer and 50 eight-writer rounds.

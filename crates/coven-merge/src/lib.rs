@@ -6,7 +6,9 @@
 //! Values are opaque to the merge. The database supplies CHECK results and
 //! unique claims after resolving references, using its own SQL semantics.
 
+#[cfg(not(target_arch = "wasm32"))]
 mod audience_sql;
+mod audience_text;
 mod dependency;
 mod error;
 #[cfg(any(test, feature = "test-utils"))]

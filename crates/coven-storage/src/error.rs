@@ -29,16 +29,16 @@ pub enum StorageFailure {
     /// The computer answers with this store's key and keeps another store
     /// (§20.2).
     AnotherStore,
-    /// The store's history, which the computer that keeps the store has read,
-    /// has stopped this device for good (§14.1).
-    Stopped(crate::ComputerStop),
+    /// The store's history, which the computer that keeps the store has read or
+    /// the storage service was told, has stopped this device for good (§14.1).
+    Stopped(crate::KeeperStop),
     /// The store's history has no admission of this device (§13.2).
     NotAdmitted {
         /// The invite or the pairing has ended too, so none will come.
         ended: bool,
     },
-    /// The invite or the pairing ended, so the computer that keeps the store
-    /// creates no request for it (§13.2).
+    /// The invite or the pairing ended, so the computer or the service that
+    /// keeps the store creates no request for it (§13.2).
     InviteEnded,
     /// The installation must complete membership and key-copy catch-up before sending.
     CatchUpRequired,
@@ -58,16 +58,18 @@ pub enum StorageFailure {
     AlreadyExists,
     /// A concurrent storage mutation defeated a conditional request.
     Conflict,
-    /// The bucket, folder or zone is absent.
+    /// The bucket, folder or zone is absent, or the storage service keeps no
+    /// such store.
     ContainerNotFound,
     /// The S3 endpoint or signing region is wrong.
     RegionMismatch,
     /// Setting up a store that never had storage found another installation's
-    /// creation slot: another installation of the store claimed this
+    /// creation slot, or the storage service keeps the store for another
+    /// installation: another installation of the store claimed this
     /// location first (§10.3). Restore or join it instead.
     StoreExists,
     /// S3 rejected the device clock after one retry with the offset its
-    /// response stated (§20.7), or the clock of the computer that keeps the
+    /// response stated (§20.7), as does a storage service, or the clock of the computer that keeps the
     /// store reads a time before 1970, which no object can be dated with.
     ClockSkew,
     /// Every member reaches the whole location (a Dropbox shared folder, a
@@ -80,6 +82,11 @@ pub enum StorageFailure {
     /// The provider has no space left, or the disk of the computer that
     /// keeps the store is full.
     QuotaExceeded,
+    /// The storage service has no room for the object: it names what is full,
+    /// how much that may have and how much it has (§20.11).
+    StorageFull(crate::StorageFull),
+    /// The storage service takes no such permit for the store (§20.11).
+    PermitRefused(coven_service::protocol::PermitRefusal),
     /// The provider requests a later retry.
     RateLimited,
     /// The request's configuration is invalid.

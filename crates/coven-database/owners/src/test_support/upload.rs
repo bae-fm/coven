@@ -31,6 +31,7 @@ pub fn empty_queue(db: &StoreDatabase) {
 pub async fn landed(db: &StoreDatabase, through: WriteId) {
     db.begin_claim(coven_database_domains::ClaimWork::Writes(through.number), |_| {
         Ok::<_, coven_database_base::DbError>(coven_database_domains::ClaimAttempt {
+            membership: None,
             path: coven_format::path::ObjectPath::slot(
                 crate::test_support::store_id(),
                 1u64.try_into().unwrap(),

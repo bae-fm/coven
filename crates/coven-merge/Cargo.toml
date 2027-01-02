@@ -10,9 +10,11 @@ description = "coven's merge of concurrent changes, as functions with no I/O."
 test-utils = []
 
 [dependencies]
-rusqlite.workspace = true
 coven-foundation.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rusqlite.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

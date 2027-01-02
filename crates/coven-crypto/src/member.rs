@@ -9,9 +9,26 @@ use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
 /// A member's validated Ed25519 public signing key (Appendix D). It is bound to a
-/// stable [`MemberId`] by admin entries and is never that identity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+/// stable [`MemberId`] by admin entries and is never that identity. Serde writes
+/// its 64 hexadecimal digits.
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(try_from = "String", into = "String")]
 pub struct SigningKey([u8; 32]);
+
+impl From<SigningKey> for String {
+    fn from(key: SigningKey) -> Self {
+        hex::encode(key.0)
+    }
+}
+
+impl TryFrom<String> for SigningKey {
+    type Error = CryptoError;
+    fn try_from(digits: String) -> Result<Self, CryptoError> {
+        Self::from_bytes(crate::from_hex(&digits)?)
+    }
+}
 
 impl SigningKey {
     /// Validate a public signing key, refusing invalid and weak Ed25519 points.

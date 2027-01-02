@@ -1,7 +1,7 @@
 # coven, as spec/coven.md describes it.
 [workspace]
 resolver = "2"
-members = ["crates/windows-reserved-names", "crates/panic-as-error", "crates/sqlive-reads", "crates/sqlive", "crates/sqlive-compose-macros", "crates/sqlive-compose", "crates/coven-foundation", "crates/coven-crypto", "crates/coven-merge", "crates/coven-format", "crates/coven-kept-objects", "crates/coven-schema", "crates/coven-database/base", "crates/coven-database/domains", "crates/coven-database/transactions", "crates/coven-database/owners", "crates/coven-database", "crates/coven-storage", "crates/coven-sync/base", "crates/coven-sync/files", "crates/coven-sync/objects", "crates/coven-sync/history", "crates/coven-sync/sequence", "crates/coven-sync/operations", "crates/coven-sync/keys", "crates/coven-sync/invites", "crates/coven-sync/retention", "crates/coven-sync/loop", "crates/coven-sync", "crates/coven/base", "crates/coven/handle", "crates/coven/builder", "crates/coven", "examples/notes", "tools/owner-construction-policy", "tools/owner-construction-check"]
+members = ["crates/windows-reserved-names", "crates/panic-as-error", "crates/sqlive-reads", "crates/sqlive", "crates/sqlive-compose-macros", "crates/sqlive-compose", "crates/coven-foundation", "crates/coven-crypto", "crates/coven-merge", "crates/coven-format", "crates/coven-service", "crates/coven-kept-objects", "crates/coven-schema", "crates/coven-database/base", "crates/coven-database/domains", "crates/coven-database/transactions", "crates/coven-database/owners", "crates/coven-database", "crates/coven-storage", "crates/coven-sync/base", "crates/coven-sync/files", "crates/coven-sync/objects", "crates/coven-sync/history", "crates/coven-sync/sequence", "crates/coven-sync/operations", "crates/coven-sync/keys", "crates/coven-sync/invites", "crates/coven-sync/retention", "crates/coven-sync/loop", "crates/coven-sync", "crates/coven/base", "crates/coven/handle", "crates/coven/builder", "crates/coven", "examples/notes", "tools/owner-construction-policy", "tools/owner-construction-check"]
 
 [workspace.package]
 edition = "2021"
@@ -25,6 +25,7 @@ coven-foundation = { path = "crates/coven-foundation", version = "0.1.0" }
 coven-crypto = { path = "crates/coven-crypto", version = "0.1.0" }
 coven-merge = { path = "crates/coven-merge", version = "0.1.0" }
 coven-format = { path = "crates/coven-format", version = "0.1.0" }
+coven-service = { path = "crates/coven-service", version = "0.1.0" }
 coven-kept-objects = { path = "crates/coven-kept-objects", version = "0.1.0" }
 coven-schema = { path = "crates/coven-schema", version = "0.1.0" }
 coven-database = { path = "crates/coven-database", version = "0.1.0" }

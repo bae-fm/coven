@@ -1,16 +1,50 @@
-//! What a device shows the computer that keeps its store, and what that
-//! computer shows the store's history (§12.4, §13.2, §14.2; format.md D15).
+//! What a device shows the computer or the storage service that keeps its
+//! store, and what that computer shows the store's history (§12.4, §13.2,
+//! §14.2; format.md D15, D16).
 
 use crate::{
     cipher, computer, randomness, ComputerKey, ComputerKeys, CryptoError, MemberKeys, Signature,
     SigningKey, SIGNATURE_LEN,
 };
 use coven_foundation::id_source::{DeviceId, InviteId, MemberId, StoreId};
+use sha2::{Digest, Sha256};
 use std::fmt;
 use zeroize::Zeroizing;
 
+/// Who keeps a store and judges the devices that connect: each statement names
+/// one keeper, and counts at no other.
+#[derive(Clone, Copy, Debug)]
+pub enum Keeper<'a> {
+    /// The computer with this key.
+    Computer(&'a ComputerKey),
+    /// The storage service at this address.
+    Service(&'a str),
+}
+
+impl<'a> From<&'a ComputerKey> for Keeper<'a> {
+    fn from(key: &'a ComputerKey) -> Self {
+        Self::Computer(key)
+    }
+}
+
+impl Keeper<'_> {
+    /// The domain of a statement to this keeper, which tells it from one to
+    /// the other kind, and the keeper's identity in it.
+    fn named(
+        &self,
+        to_computer: &'static [u8],
+        to_service: &'static [u8],
+    ) -> (&'static [u8], &[u8]) {
+        match self {
+            Self::Computer(key) => (to_computer, key.as_bytes()),
+            Self::Service(address) => (to_service, address.as_bytes()),
+        }
+    }
+}
+
 /// The public half of a device's access pair, which its TLS connection to the
-/// computer that keeps the store proves.
+/// computer that keeps the store proves, and with which it signs each request
+/// to a storage service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AccessKey(SigningKey);
 
@@ -24,11 +58,23 @@ impl AccessKey {
     pub fn as_bytes(&self) -> &[u8; 32] {
         self.0.as_bytes()
     }
+
+    /// Check that this key's private half signed `body`, a request about
+    /// `store` to the storage service at `address`.
+    pub fn verify_request(
+        &self,
+        address: &str,
+        store: StoreId,
+        body: &[u8],
+        signature: &Signature,
+    ) -> Result<(), CryptoError> {
+        self.0.verify(&request_message(address, store, body), signature)
+    }
 }
 
-/// The Ed25519 pair a device makes to connect to the computer that keeps its
-/// store. The private half stays in the device's custody, erased on drop and
-/// never printed.
+/// The Ed25519 pair a device makes to connect to the computer or the storage
+/// service that keeps its store. The private half stays in the device's custody,
+/// erased on drop and never printed.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct AccessKeys(Zeroizing<[u8; 32]>);
@@ -49,6 +95,12 @@ impl AccessKeys {
     pub fn to_pkcs8(&self) -> Zeroizing<Vec<u8>> {
         computer::pkcs8(&self.0)
     }
+
+    /// Sign `body`, a request about `store` to the storage service at
+    /// `address`.
+    pub fn sign_request(&self, address: &str, store: StoreId, body: &[u8]) -> Signature {
+        computer::sign(&self.0, &request_message(address, store, body))
+    }
 }
 
 impl fmt::Debug for AccessKeys {
@@ -58,7 +110,7 @@ impl fmt::Debug for AccessKeys {
 }
 
 /// A device's statement of who connects: the member's signature on the store,
-/// the computer that keeps it, the device's id and its access key.
+/// its keeper, the device's id and its access key.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccessStatement {
@@ -67,7 +119,6 @@ pub struct AccessStatement {
     /// The device that connects.
     pub device: DeviceId,
     /// The member's public signing key.
-    #[serde(with = "hex_key")]
     pub signing: SigningKey,
     #[serde(with = "hex_signature")]
     signature: Signature,
@@ -75,26 +126,26 @@ pub struct AccessStatement {
 
 impl AccessStatement {
     /// Sign the statement with the member's pair.
-    pub fn sign(
+    pub fn sign<'a>(
         member: MemberId,
         keys: &MemberKeys,
         store: StoreId,
-        computer: &ComputerKey,
+        keeper: impl Into<Keeper<'a>>,
         device: DeviceId,
         access: &AccessKey,
     ) -> Self {
-        let signature = keys.sign(&access_message(store, computer, member, device, access));
+        let signature = keys.sign(&access_message(store, keeper.into(), member, device, access));
         Self { member, device, signing: keys.public_keys().signing, signature }
     }
 
-    /// Check the signature for a connection that proved `access`.
-    pub fn verify(
+    /// Check the signature for a connection or a request that proved `access`.
+    pub fn verify<'a>(
         &self,
         store: StoreId,
-        computer: &ComputerKey,
+        keeper: impl Into<Keeper<'a>>,
         access: &AccessKey,
     ) -> Result<(), CryptoError> {
-        let message = access_message(store, computer, self.member, self.device, access);
+        let message = access_message(store, keeper.into(), self.member, self.device, access);
         self.signing.verify(&message, &self.signature)
     }
 }
@@ -119,16 +170,16 @@ pub struct CodeStatement {
 
 impl CodeStatement {
     /// Sign the statement with the maker's pair.
-    pub fn sign(
+    pub fn sign<'a>(
         keys: &MemberKeys,
         store: StoreId,
-        computer: &ComputerKey,
+        keeper: impl Into<Keeper<'a>>,
         member: MemberId,
         device: DeviceId,
         invite: InviteId,
         expires_at: u64,
     ) -> Self {
-        let message = code_message(store, computer, member, device, invite, expires_at);
+        let message = code_message(store, keeper.into(), member, device, invite, expires_at);
         Self { invite, device, member, expires_at, signature: keys.sign(&message) }
     }
 
@@ -149,14 +200,20 @@ impl CodeStatement {
     }
 
     /// Check the signature against one pair that history bound to the maker.
-    pub fn verify(
+    pub fn verify<'a>(
         &self,
         maker: &SigningKey,
         store: StoreId,
-        computer: &ComputerKey,
+        keeper: impl Into<Keeper<'a>>,
     ) -> Result<(), CryptoError> {
-        let message =
-            code_message(store, computer, self.member, self.device, self.invite, self.expires_at);
+        let message = code_message(
+            store,
+            keeper.into(),
+            self.member,
+            self.device,
+            self.invite,
+            self.expires_at,
+        );
         maker.verify(&message, &self.signature)
     }
 }
@@ -195,15 +252,16 @@ impl KeeperProof {
 
 fn access_message(
     store: StoreId,
-    computer: &ComputerKey,
+    keeper: Keeper<'_>,
     member: MemberId,
     device: DeviceId,
     access: &AccessKey,
 ) -> Vec<u8> {
+    let (domain, keeper) = keeper.named(b"coven/computer-access/v1", b"coven/service-access/v1");
     cipher::context(&[
-        b"coven/computer-access/v1",
+        domain,
         store.0.as_bytes(),
-        computer.as_bytes(),
+        keeper,
         member.0.as_bytes(),
         &device.0.to_be_bytes(),
         access.as_bytes(),
@@ -212,16 +270,17 @@ fn access_message(
 
 fn code_message(
     store: StoreId,
-    computer: &ComputerKey,
+    keeper: Keeper<'_>,
     member: MemberId,
     device: DeviceId,
     invite: InviteId,
     expires_at: u64,
 ) -> Vec<u8> {
+    let (domain, keeper) = keeper.named(b"coven/computer-code/v1", b"coven/service-code/v1");
     cipher::context(&[
-        b"coven/computer-code/v1",
+        domain,
         store.0.as_bytes(),
-        computer.as_bytes(),
+        keeper,
         member.0.as_bytes(),
         &device.0.to_be_bytes(),
         invite.0.as_bytes(),
@@ -229,33 +288,17 @@ fn code_message(
     ])
 }
 
+fn request_message(address: &str, store: StoreId, body: &[u8]) -> Vec<u8> {
+    cipher::context(&[
+        b"coven/service-request/v1",
+        address.as_bytes(),
+        store.0.as_bytes(),
+        &Sha256::digest(body),
+    ])
+}
+
 fn keeper_message(store: StoreId, device: DeviceId) -> Vec<u8> {
     cipher::context(&[b"coven/computer-keeper/v1", store.0.as_bytes(), &device.0.to_be_bytes()])
-}
-
-/// Fixed-length bytes as hexadecimal digits.
-fn from_hex<'de, const N: usize, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<[u8; N], D::Error> {
-    let text = <String as serde::Deserialize>::deserialize(deserializer)?;
-    let mut bytes = [0; N];
-    hex::decode_to_slice(text, &mut bytes).map_err(serde::de::Error::custom)?;
-    Ok(bytes)
-}
-
-mod hex_key {
-    use super::SigningKey;
-    pub(super) fn serialize<S: serde::Serializer>(
-        key: &SigningKey,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&hex::encode(key.as_bytes()))
-    }
-    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<SigningKey, D::Error> {
-        SigningKey::from_bytes(super::from_hex(deserializer)?).map_err(serde::de::Error::custom)
-    }
 }
 
 mod hex_signature {
@@ -269,7 +312,8 @@ mod hex_signature {
     pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Signature, D::Error> {
-        super::from_hex(deserializer).map(Signature::from_bytes)
+        let text = <String as serde::Deserialize>::deserialize(deserializer)?;
+        crate::from_hex(&text).map(Signature::from_bytes).map_err(serde::de::Error::custom)
     }
 }
 

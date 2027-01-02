@@ -23,6 +23,7 @@ pub mod invite_end;
 pub mod key;
 mod kinds;
 pub mod loss;
+pub mod membership;
 pub mod merge_fields;
 mod merge_wire;
 pub mod next_file;

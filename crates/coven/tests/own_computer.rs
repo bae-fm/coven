@@ -22,7 +22,11 @@ use photo_rows::{photo, stored};
 
 #[path = "support/kept_computer.rs"]
 mod kept_computer;
-use kept_computer::{builder, read_from_storage, Computer};
+use kept_computer::Computer;
+
+#[path = "support/photo_storage.rs"]
+mod photo_storage;
+use photo_storage::{builder, read_from_storage};
 
 impl Computer {
     /// The store's storage folder.

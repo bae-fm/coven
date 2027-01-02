@@ -4731,7 +4731,7 @@ let moved = handle
 | | `state` | `moving` while its uploads are queued, `failed` once a changed original failed it: its files stay on this device only, none waits for an upload, and the move's pending record says which original until the app cancels it |
 | | `file` | the file's id; a file a failed move lists stays in it, and `move_to_cloud` refuses it with `FileInMove`, naming the move, until the app cancels the move |
 | `coven_sync_status`: what this installation's sync state is computed from, in one row, with no storage set up too (E5): how the last pass ended and when sync last finished, which the store's database stores from its creation on, and the sync this handle runs, which it stores in memory from its open on; read the state from `coven_sync_state` | `storage` | `none` with no location recorded, `signed_out` with a location whose credentials this device doesn't hold, `connected` with both |
-| | `provider` | the recorded location's provider by its `CloudProvider` name: `S3`, `Dropbox`, `OneDrive`, `CloudKit` or `OwnComputer`, read as `CloudProvider`; NULL with none |
+| | `provider` | the recorded location's provider by its `CloudProvider` name: `S3`, `Dropbox`, `OneDrive`, `CloudKit`, `OwnComputer` or `StorageService`, read as `CloudProvider`; NULL with none |
 | | `location` | the recorded location with its account and folder labels, the `StorageConfig` that `storage_config` returns, read as `StorageConfig`; coven puts it as the handle opens, in each step that records the location, and in the connection's step that records a new folder label (E5); NULL with none |
 | | `last_pass` | how the last pass ended, read as `LastPass`; NULL until a pass ends on this device, which counts as synced, since setup, joining and restoring read the store to its end |
 | | `moved` | what this handle's running pass moved last: `read` for a slot it hadn't read, `claimed` for a slot it claimed; NULL while it has moved nothing, and on a read-only handle |
@@ -5627,6 +5627,7 @@ loop {
   - `setup_own_computer_storage` takes no location. The store's storage is then
     a folder in the store's directory on this computer (§20.3). The other
     devices reach it while the app there serves the store (below).
+  - `setup_storage_service` takes the service's address and a permit (below).
   - Once a location is recorded, setup reconnects at it, such as after this
     device's credentials were lost. It refuses a different location with
     `LocationChangeUnsupported`; setup does not relocate a store already used by other devices. The
@@ -5746,9 +5747,30 @@ loop {
     }
     ```
 
-  - An invite to such a store takes `InviteAccess::KeepingComputer` (E10).
-    Another provider's store refuses it with
+  - An invite to such a store takes `InviteAccess::Keeper` (E10), as one to a
+    store at a storage service does. Another provider's store refuses it with
     `StorageFailure::InvalidConfiguration`.
+- *A storage service* keeps the store for the household
+  ([§20.11](coven.md#2011-a-storage-service)). The app has the service's address,
+  and gets the person a permit from whoever runs the service:
+
+  ```rust
+  let address = ServiceAddress::new("https://cloud.example.net")?;
+  let setup = handle.setup_storage_service(address, permit, show_setup_step).await?;
+  ```
+
+  - The permit makes the store's library at the service and sets its amount of
+    storage. One that the service doesn't take fails the setup with
+    `StorageFailure::PermitRefused`, before the point of no return.
+  - The store can have had no storage before. There is no reconnect: a device
+    that lost its credentials restores with its code
+    ([§13.1](coven.md#131-a-persons-new-device-pairing-and-the-restore-code)).
+    A store that has storage fails with `LocationChangeUnsupported`.
+  - `storage_amount` tells how much the store may store, until when, and what is
+    used, for a screen that shows it. Files that don't fit stay queued, and their
+    records have `StorageFailure::StorageFull`, which names what is full.
+  - `present_storage_permit` gives the service a later permit, and has this
+    device's uploads that waited for room try again.
 - The app calls `authenticate(access)` on the handle before OAuth setup.
   Coven owns the request, checked redirect and code exchange. The builder's
   presenter opens the page and returns the redirect or cancellation; it receives
@@ -6217,7 +6239,7 @@ impl CovenHandle {
 ```rust
 /// The provider holding a store (§20.2). ToSql/FromSql bind/read its name,
 /// as `coven_sync_status.provider` holds it: `S3`, `Dropbox`, `OneDrive`,
-/// `CloudKit` or `OwnComputer` (E4).
+/// `CloudKit`, `OwnComputer` or `StorageService` (E4).
 pub enum CloudProvider {
     /// S3, including compatible providers.
     S3,
@@ -6230,13 +6252,16 @@ pub enum CloudProvider {
     /// A computer of the person who set up the store, which keeps the
     /// storage in a folder on its disk.
     OwnComputer,
+    /// A storage service, which keeps the store for the household.
+    StorageService,
 }
 
 impl CloudProvider {
     /// Instructions for cutting off a removed device's provider access (§14.2).
     /// This depends on the provider kind, not on a connected account or request.
     /// None on S3, where a member's devices share one key, and on a person's
-    /// own computer, which cuts a removed device off itself.
+    /// own computer and a storage service, which cut a removed device off
+    /// themselves.
     pub fn sign_out(self) -> Option<ProviderSignOut>;
     /// Whether a person signs in to it in a browser (OAuth): Dropbox and
     /// OneDrive.
@@ -6306,6 +6331,34 @@ pub enum StorageConfig {
         /// store.
         addresses: Option<AddressList>,
     },
+    /// A storage service that keeps the store (§20.11).
+    StorageService {
+        /// The service's address, which is the location.
+        address: ServiceAddress,
+    },
+}
+
+/// The address of a storage service (§20.11): `https://` with a host and, where
+/// it isn't the usual one, a port. `http://127.0.0.1` with a port counts too,
+/// where a service runs for tests. It parses from that one spelling.
+pub struct ServiceAddress(/* private */);
+
+impl ServiceAddress {
+    pub fn new(text: &str) -> Result<Self, InvalidServiceAddress>;
+    pub fn as_str(&self) -> &str;
+}
+
+/// A text that is no address of a storage service.
+pub struct InvalidServiceAddress(/* private */);
+
+/// How much storage a store has at a storage service, and what is used of it.
+pub struct StorageAmount {
+    /// The bytes it may store.
+    pub amount: u64,
+    /// The Unix second from which it takes no new file.
+    pub ends_at: u64,
+    /// The bytes it stores, with the uploads under way.
+    pub used: u64,
 }
 
 /// The name and the addresses of a computer that keeps a store, as it tells
@@ -6740,14 +6793,15 @@ pub struct LeaseTooLarge {
     pub size: usize,
 }
 
-/// What the computer that keeps the store says stopped a device (§14.1).
-pub struct ComputerStop {
-    pub kind: ComputerStopKind,
+/// What the computer or the storage service that keeps the store says stopped a
+/// device (§14.1).
+pub struct KeeperStop {
+    pub kind: KeeperStopKind,
     /// The slot whose entry stopped it.
     pub slot: NonZeroU64,
 }
 
-pub enum ComputerStopKind {
+pub enum KeeperStopKind {
     /// An admin removed the device.
     DeviceRemoved,
     /// The device's member was removed, or left.
@@ -6780,17 +6834,17 @@ pub enum StorageFailure {
     ComputerUnavailable,
     /// The computer with this key serves another store (§20.2).
     AnotherStore,
-    /// The store's history, as the computer that keeps the store has read it,
-    /// has stopped this device for good (§14.1).
-    Stopped(ComputerStop),
-    /// The history that the computer has read has no admission of this device
-    /// (§13.2, §14.2).
+    /// The store's history, as the computer or the storage service that keeps
+    /// the store knows it, has stopped this device for good (§14.1).
+    Stopped(KeeperStop),
+    /// The computer or the storage service that keeps the store knows no
+    /// admission of this device (§13.2, §14.2).
     NotAdmitted {
         /// The invite or the pairing has ended too, so none will come.
         ended: bool,
     },
     /// A first join request came after the invite or the pairing ended, so the
-    /// computer that keeps the store created none (§13.2).
+    /// computer or the storage service that keeps the store created none (§13.2).
     InviteEnded,
     /// No route to the provider, a timeout, an interrupted response, or a
     /// server failure the provider answered with (§6.7).
@@ -6807,7 +6861,7 @@ pub enum StorageFailure {
     /// Invalidated multipart publication reports SessionExpired instead (Appendix E.10).
     Conflict,
     /// The bucket, folder or zone is absent, or the storage folder of a store
-    /// that this computer keeps.
+    /// that this computer keeps, or the storage service keeps no such store.
     ContainerNotFound,
     /// The computer that keeps the store makes the object from its person's
     /// original, and the original is missing, changed or unreadable (§20.3).
@@ -6832,6 +6886,11 @@ pub enum StorageFailure {
     /// The provider has no space left, or the disk of the computer that
     /// keeps the store is full.
     QuotaExceeded,
+    /// The storage service that keeps the store has no room for the object
+    /// (§17.4, §20.11). It clears with a later permit, or as files are deleted.
+    StorageFull(StorageFull),
+    /// The storage service doesn't take the permit (§20.11).
+    PermitRefused(PermitRefusal),
     /// The provider requests a later retry.
     RateLimited,
     /// The request's configuration is invalid.
@@ -7454,6 +7513,38 @@ impl PendingRecord {
     pub fn retry(&self) -> Retry;
 }
 
+/// Why a storage service has no room for an object (§20.11).
+pub struct StorageFull {
+    /// What is full.
+    pub limit: StorageLimit,
+    /// How many bytes it may have.
+    pub amount: u64,
+    /// How many bytes it has, with the uploads under way.
+    pub used: u64,
+}
+
+/// What a storage service counts of a store (§20.11).
+pub enum StorageLimit {
+    /// The store's amount of storage.
+    Amount,
+    /// The store's amount, which has ended: the store takes no new file.
+    Ended,
+    /// The files of bound references that a full or closed store still takes.
+    BoundFiles,
+    /// The objects by which devices sync.
+    SyncObjects,
+}
+
+/// Why a storage service refuses a permit (§20.11).
+pub enum PermitRefusal {
+    /// Whoever runs the service didn't sign it.
+    NotSigned,
+    /// It names another store.
+    AnotherLibrary,
+    /// The store took a later one.
+    Replaced,
+}
+
 /// The absent target named by a rejected administrative change (§10).
 pub enum EntryTarget {
     Member(MemberId),
@@ -7470,7 +7561,8 @@ pub enum CutOffRefusal {
     /// The member whose device this is doesn't hold the store's account, so
     /// their devices don't change sharing. The call can't succeed here.
     NotStoreOwner,
-    /// The store is on S3, or a computer keeps it, where no account is shared.
+    /// The store is on S3, or a computer or a storage service keeps it, where no
+    /// account is shared.
     /// The call can't succeed.
     NoAccountShared,
 }
@@ -7625,6 +7717,29 @@ impl CovenHandle {
         &self,
         on_progress: impl Fn(Progress<StorageSetupStep>),
     ) -> Result<StorageSetup, StorageSetupError>;
+
+    /// Keeps the store at the storage service at `address`, by a permit that
+    /// whoever runs the service signed: the permit makes the store's library
+    /// there and sets how much storage it has (§20.11). A store that has
+    /// storage fails with `LocationChangeUnsupported`.
+    /// `on_progress` is called on this task with each step (E5).
+    pub async fn setup_storage_service(
+        &self,
+        address: ServiceAddress,
+        permit: String,
+        on_progress: impl Fn(Progress<StorageSetupStep>),
+    ) -> Result<StorageSetup, StorageSetupError>;
+
+    /// Gives the storage service that keeps the store a later permit, which
+    /// sets how much storage the store has and until when. This device's
+    /// uploads that found no room then try again at once. One that the service
+    /// doesn't take fails with `StorageFailure::PermitRefused`.
+    pub async fn present_storage_permit(&self, permit: &str) -> Result<(), SyncError>;
+
+    /// How much storage the store has at the storage service that keeps it, and
+    /// what is used of it. Storage of another kind fails with
+    /// `StorageFailure::InvalidConfiguration`.
+    pub async fn storage_amount(&self) -> Result<StorageAmount, SyncError>;
 
     /// Serves the store to its members' devices from this computer, which
     /// keeps it, until `stop_serving` or the store closes (§20.2). A call while
@@ -9771,13 +9886,16 @@ pub enum MemberAccess {
         /// The computer's public key, which is the store's location.
         key: ComputerKey,
     },
+    /// The member reaches the storage service that keeps the store: no account
+    /// and no key stands for them (§20.11).
+    StorageService,
 }
 
 impl MemberAccess {
     /// The access the `account` and `access_key_id` columns of a
     /// `coven_members` row hold, from the columns or from a JSON object of
     /// them (E4): `None` when both are NULL, as for a member of a store that a
-    /// computer keeps. When both columns are set, it fails with
+    /// computer or a storage service keeps. When both columns are set, it fails with
     /// `BothAccesses`.
     pub fn from_columns(
         account: Option<String>,
@@ -10714,9 +10832,10 @@ pub enum InviteAccess {
     /// secret; the invite names its id (§14.3). A device holding no S3 key
     /// fails the call with `StorageFailure::InvalidConfiguration`.
     HeldS3AccessKey,
-    /// A store that a computer keeps: the computer lets the person in by the
-    /// store's history, with no account and no key to give (§14.2).
-    KeepingComputer,
+    /// A store that a computer or a storage service keeps: the keeper lets the
+    /// person in by who belongs to the store, with no account and no key to give
+    /// (§14.2).
+    Keeper,
 }
 
 /// How long an invite stays open after it is made (§13.2).

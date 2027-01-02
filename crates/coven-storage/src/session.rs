@@ -1,4 +1,4 @@
-use crate::{CloudProvider, ObjectPath, StorageConfig, StorageError, StorageFailure};
+use crate::{CloudProvider, ObjectNote, ObjectPath, StorageConfig, StorageError, StorageFailure};
 use coven_crypto::SecretBytes;
 use coven_crypto::SecretText;
 use coven_foundation::id_source::DeviceId;
@@ -14,8 +14,6 @@ pub(crate) const S3_MAX_PARTS: usize = 10_000;
 /// The largest body one S3 request carries: a whole object's PUT, one part,
 /// or the object one `CopyObject` copies.
 pub(crate) const S3_REQUEST_LIMIT: u64 = 5 * 1024 * 1024 * 1024;
-/// S3 part sizes are whole multiples of this.
-const S3_PART_UNIT: u64 = 8 * 1024 * 1024;
 
 /// A provider upload recorded by the caller's operation (§17.9, §11).
 /// The destination retains its original absent/revision condition across retries.
@@ -118,6 +116,19 @@ pub(crate) enum SessionState {
     /// first part makes it, and the published object keeps its id.
     OwnComputer {
         id: uuid::Uuid,
+    },
+    /// An upload of a storage service, which puts its object at its path once
+    /// each part arrived.
+    StorageService {
+        /// The upload's id, which the object keeps.
+        id: uuid::Uuid,
+        /// Whether the service began it. The recording names the upload first,
+        /// so the service has none that no recording names.
+        begun: bool,
+        /// The numbers, from 1, of the parts that arrived, in order.
+        parts: Vec<u32>,
+        /// What this device tells the service of the object.
+        note: ObjectNote,
     },
     VerifyPublished,
     Complete,
@@ -257,6 +268,7 @@ impl std::fmt::Debug for ConfirmedPart {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let index = match &self.0 {
             Confirmation::S3(part) => i64::from(part.number) - 1,
+            Confirmation::StorageService { number } => i64::from(*number) - 1,
             #[cfg(any(test, feature = "test-utils"))]
             Confirmation::Memory { index } => *index as i64,
         };
@@ -266,6 +278,10 @@ impl std::fmt::Debug for ConfirmedPart {
 
 pub(crate) enum Confirmation {
     S3(S3Part),
+    /// Part `number`, from 1, of an upload of a storage service.
+    StorageService {
+        number: u32,
+    },
     /// Part `index`, from zero, of a deterministic provider's session.
     #[cfg(any(test, feature = "test-utils"))]
     Memory {
@@ -293,8 +309,28 @@ impl UploadSession {
             state: SessionState::OwnComputer { id },
         }
     }
-    /// The object is at its path on the computer that keeps the store.
-    pub(crate) fn published_on_computer(&mut self) {
+    /// A session at a storage service, named before the service begins it.
+    pub(crate) fn planned_at_service(
+        device: DeviceId,
+        location: StorageConfig,
+        path: ObjectPath,
+        total: u64,
+        id: uuid::Uuid,
+        note: ObjectNote,
+    ) -> Result<Self, StorageError> {
+        let part_size = service_part_size(total)?;
+        let state = SessionState::StorageService { id, begun: false, parts: Vec::new(), note };
+        Ok(Self { device, location, path, total, confirmed: 0, part_size, state })
+    }
+    /// What the session tells its storage of the object.
+    pub(crate) fn note(&self) -> &ObjectNote {
+        match &self.state {
+            SessionState::StorageService { note, .. } => note,
+            _ => &ObjectNote::Plain,
+        }
+    }
+    /// The object is at its path, with the keeper of the store.
+    pub(crate) fn published(&mut self) {
         self.confirmed = self.total;
         self.state = SessionState::Complete;
     }
@@ -333,7 +369,11 @@ impl UploadSession {
     /// Whether native initiation must follow recording this identity, before
     /// any part is sent. Resume it and save the returned session first (§20.6).
     pub fn needs_initiation(&self) -> bool {
-        matches!(self.state, SessionState::OneDrive { upload: OneDriveUpload::Planned { .. }, .. })
+        matches!(
+            self.state,
+            SessionState::OneDrive { upload: OneDriveUpload::Planned { .. }, .. }
+                | SessionState::StorageService { begun: false, .. }
+        )
     }
     /// The device whose connection began this upload.
     pub fn device(&self) -> DeviceId {
@@ -370,11 +410,13 @@ impl UploadSession {
     }
     /// Whether this session's parts are independent: the provider keeps
     /// each by its index, whatever order they arrive in and however often
-    /// one is sent, so they may go together (§17.9, Appendix E.10). Only an
-    /// S3 multipart upload's are, once its first part has started it.
+    /// one is sent, so they may go together (§17.9, Appendix E.10). An S3
+    /// multipart upload's are, once its first part has started it, and those of
+    /// a storage service's upload, once the service began it.
     pub fn parts_independent(&self) -> bool {
         match self.state {
             SessionState::S3 { .. } => true,
+            SessionState::StorageService { begun, .. } => begun,
             #[cfg(any(test, feature = "test-utils"))]
             SessionState::MemoryParts { complete, .. } => !complete,
             _ => false,
@@ -407,6 +449,9 @@ impl UploadSession {
                     .filter_map(|part| u64::try_from(part.number).ok()?.checked_sub(1))
                     .collect(),
             ),
+            SessionState::StorageService { begun: true, parts, .. } => {
+                Some(parts.iter().map(|number| u64::from(*number) - 1).collect())
+            }
             #[cfg(any(test, feature = "test-utils"))]
             SessionState::MemoryParts { parts, complete: false, .. } => Some(parts.clone()),
             _ => None,
@@ -430,6 +475,16 @@ impl UploadSession {
                 let size = part.size;
                 parts.insert(at, part);
                 size
+            }
+            (
+                SessionState::StorageService { begun: true, parts, .. },
+                Confirmation::StorageService { number },
+            ) => {
+                let span =
+                    service_part(total, part_size, number).ok_or(StorageFailure::Protocol)?;
+                let at = parts.binary_search(&number).err().ok_or(StorageFailure::InvalidPart)?;
+                parts.insert(at, number);
+                span.end - span.start
             }
             #[cfg(any(test, feature = "test-utils"))]
             (
@@ -551,6 +606,15 @@ impl UploadSession {
                 check_cloudkit_id(id.as_str())?
             }
             SessionState::OwnComputer { .. } if provider == CloudProvider::OwnComputer => {}
+            SessionState::StorageService { begun, parts, .. }
+                if provider == CloudProvider::StorageService =>
+            {
+                let in_order = parts.windows(2).all(|pair| pair[0] < pair[1]);
+                let confirmed = confirmed_by_service(self.total, self.part_size, parts)?;
+                if !in_order || confirmed != self.confirmed || (!begun && !parts.is_empty()) {
+                    return Err(StorageFailure::InvalidPart.into());
+                }
+            }
             SessionState::VerifyPublished if provider == CloudProvider::Dropbox => {
                 if self.confirmed == self.total {
                     return Err(StorageFailure::InvalidPart.into());
@@ -595,6 +659,7 @@ impl UploadSession {
             CloudProvider::OneDrive => self.part_size == ONEDRIVE_PART_SIZE,
             CloudProvider::CloudKit => self.part_size == CLOUDKIT_PART_SIZE,
             CloudProvider::OwnComputer => self.part_size == OWN_COMPUTER_PART_SIZE,
+            CloudProvider::StorageService => self.part_size == service_part_size(self.total)?,
         };
         if !valid_size {
             return Err(StorageFailure::InvalidPart.into());
@@ -648,12 +713,33 @@ impl UploadSession {
 }
 
 pub(crate) fn s3_part_size(total: u64) -> Result<usize, StorageError> {
-    let parts = S3_MAX_PARTS as u64;
-    if total == 0 || total > parts * S3_REQUEST_LIMIT {
+    if total == 0 || total > S3_MAX_PARTS as u64 * S3_REQUEST_LIMIT {
         return Err(StorageFailure::InvalidPart.into());
     }
-    usize::try_from(total.div_ceil(parts).div_ceil(S3_PART_UNIT) * S3_PART_UNIT)
+    service_part_size(total)
+}
+/// The bytes of each part, but the last, of an object of `total` bytes that
+/// goes to S3 or through a storage service, whose supplier has an S3 interface:
+/// the fewest whole units with which the object has no more parts than S3
+/// takes.
+fn service_part_size(total: u64) -> Result<usize, StorageError> {
+    usize::try_from(coven_service::part_size(total))
         .map_err(|error| StorageFailure::InvalidPart.with_source(error))
+}
+/// The bytes of part `number`, from 1, of an upload of a storage service.
+fn service_part(total: u64, part_size: usize, number: u32) -> Option<Range<u64>> {
+    part_span(total, part_size, u64::from(number.checked_sub(1)?))
+}
+/// How many bytes the parts with these numbers have.
+pub(crate) fn confirmed_by_service(
+    total: u64,
+    part_size: usize,
+    parts: &[u32],
+) -> Result<u64, StorageError> {
+    parts.iter().try_fold(0, |confirmed, number| {
+        let span = service_part(total, part_size, *number).ok_or(StorageFailure::InvalidPart)?;
+        Ok(confirmed + (span.end - span.start))
+    })
 }
 pub(crate) fn check_cloudkit_id(value: &str) -> Result<(), StorageError> {
     coven_foundation::id_source::canonical_uuid(value)

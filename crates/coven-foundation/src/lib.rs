@@ -4,19 +4,31 @@
 //! holder may have panicked, and the helpers that run coven's own
 //! work apart from its caller, turning a panic in it into a value or a report
 //! to the app's bug sink, and its runtime shutting down into a value.
+//!
+//! A service that runs as WebAssembly uses the ids and the names alone: it has
+//! no files, no network of its own and no runtime to run work on.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod clock;
 pub mod column_names;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod counted;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod files;
 pub mod id_source;
 #[cfg(target_os = "android")]
 pub mod java_exception;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod locks;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod network_watch;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod progress;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod sharing;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod task;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod uuid_text;
 
 #[cfg(any(test, feature = "test-utils"))]

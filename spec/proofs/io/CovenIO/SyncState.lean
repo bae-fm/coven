@@ -128,6 +128,7 @@ inductive Failure
   | authentication
   | permissionDenied | notFound | alreadyExists | conflict | containerNotFound
   | regionMismatch | storeExists | clockSkew | ownLocationRequired | quotaExceeded
+  | storageFull | permitRefused
   | rateLimited | invalidConfiguration | refused | protocol | invalidPath
   | invalidRange | notStoreOwner | inviteeIsStoreOwner | sharingRefused | accountIdUnavailable
   | invitationMismatch | sessionMismatch | sessionExpired
@@ -141,7 +142,7 @@ while its work retries. -/
 def Failure.named : Failure → Option State
   | .authentication => some .signedOut
   | .permissionDenied | .accessNotGranted | .anotherStore | .notAdmitted => some .noAccess
-  | .quotaExceeded => some .storageFull
+  | .quotaExceeded | .storageFull => some .storageFull
   | .containerNotFound => some .folderMissing
   | .clockSkew => some .clockWrong
   | .bug => some .failed
@@ -150,7 +151,8 @@ def Failure.named : Failure → Option State
 /-- The failures that clear by themselves (`Clears::ByItself`). -/
 def Failure.byItself : Failure → Bool
   | .network | .corrupted | .conflict | .rateLimited | .notFound | .sessionExpired
-  | .computerNotReached | .computerUnavailable | .catchUpRequired | .quotaExceeded | .file
+  | .computerNotReached | .computerUnavailable | .catchUpRequired | .quotaExceeded
+  | .storageFull | .file
   | .originalUnavailable | .bug => true
   | _ => false
 

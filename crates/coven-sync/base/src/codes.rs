@@ -278,7 +278,7 @@ fn decode(text: &str) -> Result<(DecodedCode, StorageConfig, bool, Option<Shared
         let (invitation, carries_s3_key) =
             match InviteStorage::decode(code.storage.as_bytes()).map_err(|_| CodeError::Invalid)? {
                 InviteStorage::Account(invitation) => (invitation, false),
-                InviteStorage::OwnComputer { invitation, .. } => (invitation, false),
+                InviteStorage::Kept { invitation, .. } => (invitation, false),
                 InviteStorage::S3 { invitation, .. } => (invitation, true),
             };
         Ok((

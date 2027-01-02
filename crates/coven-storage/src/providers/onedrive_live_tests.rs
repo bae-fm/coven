@@ -495,6 +495,7 @@ fn onedrive_live_conditional_copy() {
                 &PublicationRequest::new(
                     Arc::new(crate::test_utils::UnrestrictedPublications),
                     path.clone(),
+                    crate::ObjectNote::Plain,
                 ),
                 &path,
             )

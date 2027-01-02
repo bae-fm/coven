@@ -13,6 +13,7 @@ coven-crypto.workspace = true
 coven-format.workspace = true
 coven-kept-objects.workspace = true
 coven-merge.workspace = true
+coven-service.workspace = true
 async-trait.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
@@ -68,12 +69,13 @@ coven-format = { workspace = true, features = ["test-utils"] }
 coven-foundation = { workspace = true, features = ["test-utils"] }
 coven-crypto = { workspace = true, features = ["test-utils"] }
 coven-kept-objects = { workspace = true, features = ["test-utils"] }
+coven-service = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 axum.workspace = true
 tempfile.workspace = true
 
 [features]
-test-utils = ["coven-foundation/test-utils", "coven-kept-objects/test-utils", "dep:axum"]
+test-utils = ["coven-foundation/test-utils", "coven-kept-objects/test-utils", "coven-service/test-utils", "dep:axum"]
 # Development tools outside the sync protocol, such as emptying an S3 prefix
 # (api.md E14). Never needed by an app's release build.
 dev-tools = []

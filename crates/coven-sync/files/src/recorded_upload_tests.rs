@@ -34,7 +34,11 @@ impl UploadSource for RecordingSource {
     }
 }
 
-struct PlannedStorage(Arc<Mutex<Vec<&'static str>>>);
+struct PlannedStorage {
+    events: Arc<Mutex<Vec<&'static str>>>,
+    /// Another device's object is at the path by the time the upload begins.
+    occupied: bool,
+}
 
 fn with_state(session: &UploadSession, state: serde_json::Value, confirmed: u64) -> UploadSession {
     let mut value: serde_json::Value =
@@ -57,12 +61,13 @@ impl Storage for PlannedStorage {
     fn single_request_limit(&self) -> u64 {
         250_000_000
     }
-    async fn begin_upload(
+    async fn begin_noted_upload(
         &self,
         path: &ObjectPath,
         total: u64,
+        _: &coven_storage::ObjectNote,
     ) -> Result<UploadSession, StorageError> {
-        self.0.lock().unwrap().push("plan");
+        self.events.lock().unwrap().push("plan");
         UploadSession::decode(&serde_json::to_vec(&json!({
             "device": coven_storage::test_utils::DEVICE,
             "location": self.config(), "path": path, "total": total, "confirmed": 0,
@@ -71,9 +76,12 @@ impl Storage for PlannedStorage {
         })).unwrap())
     }
     async fn resume_upload(&self, session: &mut UploadSession) -> Result<(), StorageError> {
-        let mut events = self.0.lock().unwrap();
+        let mut events = self.events.lock().unwrap();
         assert_eq!(events.last(), Some(&"save planned"));
         events.push("initiate");
+        if self.occupied {
+            return Err(StorageFailure::AlreadyExists.into());
+        }
         *session = with_state(
             session,
             json!({"OneDrive": {
@@ -107,7 +115,7 @@ impl Storage for PlannedStorage {
         session: &mut UploadSession,
         _: &coven_storage::ByteProgress,
     ) -> Result<(), StorageError> {
-        let mut events = self.0.lock().unwrap();
+        let mut events = self.events.lock().unwrap();
         assert!(events.contains(&"save native"), "native capability was not saved before sending");
         events.push("part");
         *session = with_state(
@@ -121,7 +129,7 @@ impl Storage for PlannedStorage {
         Ok(())
     }
     async fn finish_upload(&self, session: &mut UploadSession) -> Result<(), StorageError> {
-        self.0.lock().unwrap().push("finish");
+        self.events.lock().unwrap().push("finish");
         *session = with_state(session, json!("Complete"), 4);
         Ok(())
     }
@@ -146,6 +154,7 @@ impl Storage for PlannedStorage {
         &self,
         _: &ObjectPath,
         _: &[u8],
+        _: &coven_storage::ObjectNote,
         _: &coven_storage::ByteProgress,
     ) -> Result<Option<StoredObject>, StorageError> {
         unreachable!()
@@ -185,7 +194,7 @@ impl Storage for PlannedStorage {
 async fn identity_and_native_capability_are_saved_before_their_first_use() {
     for fail_save in [None, Some(1), Some(2)] {
         let events = Arc::new(Mutex::new(Vec::new()));
-        let storage = PlannedStorage(events.clone());
+        let storage = PlannedStorage { events: events.clone(), occupied: false };
         let mut source = RecordingSource { events: events.clone(), fail_save, saves: 0 };
         let path = ObjectPath::slot(coven_storage::test_utils::STORE_ID, std::num::NonZeroU64::MIN);
         let result = upload(&storage, &path, 4, None, &mut source).await;
@@ -216,6 +225,17 @@ async fn identity_and_native_capability_are_saved_before_their_first_use() {
         };
         assert_eq!(*events.lock().unwrap(), expected);
     }
+}
+
+#[tokio::test]
+async fn an_object_that_lost_its_path_before_it_began_is_occupied() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let storage = PlannedStorage { events: events.clone(), occupied: true };
+    let mut source = RecordingSource { events, fail_save: None, saves: 0 };
+    let path = ObjectPath::slot(coven_storage::test_utils::STORE_ID, std::num::NonZeroU64::MIN);
+    let result = upload(&storage, &path, 4, None, &mut source).await.unwrap();
+    let Uploaded::Occupied(digest) = result else { panic!("another device's object is there") };
+    assert_eq!(digest, coven_sync_base::identity::digest(b"data"));
 }
 
 /// A source whose saves keep the recording and close `lever` once the plan

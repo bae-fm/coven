@@ -1,9 +1,11 @@
 # Storage
 
-There is no server of coven's. A store lives in cloud storage the household
+Coven runs no server and needs none. A store lives in cloud storage the household
 already has: an S3-compatible bucket, a Dropbox or OneDrive folder, or iCloud
 through CloudKit. A person can also have their own computer keep the store, in a
-folder on its disk, and the app there serves the folder to the other devices.
+folder on its disk, and the app there serves the folder to the other devices. And
+whoever makes an app can run a
+[storage service](#a-storage-service) that keeps stores for its households.
 Everything that keeps a store consistent, such as exactly one
 device winning slot 41, rests on a handful of things the provider does. This
 page names them, then says how each provider supplies them and how the app
@@ -14,7 +16,8 @@ sets storage up.
 A store lives on exactly one provider. Every member reaches a cloud provider
 with their own account, or on S3 their own access key. When a person's own
 computer keeps the store, the other devices connect to that computer, which
-lets in the devices that the store's history has.
+lets in the devices that the store's history has. A storage service lets in the
+devices that the members' devices tell it of.
 
 - **Create once.** Create an object only if its path is empty, and refuse an
   occupied path without touching its bytes. Ana and Ben both try to create
@@ -40,7 +43,8 @@ lets in the devices that the store's history has.
   shares nothing there; each member has their own access key instead.
 
 Times come from the provider and not from the clock of the device that asks. On a
-computer that keeps the store, they come from that computer's clock. Coven keeps
+computer that keeps the store, they come from that computer's clock, and at a
+storage service from the service's. Coven keeps
 each with the precision the provider reported. They describe what the provider did;
 they don't order slots or act as deadlines.
 
@@ -83,8 +87,8 @@ match handle
 ```
 
 There is one call per kind of provider: `setup_s3_storage`,
-`setup_oauth_storage` for Dropbox and OneDrive, `setup_cloudkit_storage`, and
-`setup_own_computer_storage`.
+`setup_oauth_storage` for Dropbox and OneDrive, `setup_cloudkit_storage`,
+`setup_own_computer_storage`, and `setup_storage_service`.
 Each calls its last argument with every step it runs, as a
 `Progress<StorageSetupStep>`, so the app can say what setup is doing: checking
 an S3 bucket, detecting settings, connecting and checking the provider,
@@ -106,7 +110,9 @@ so this device should restore or join instead. Once a location is recorded,
 setup reconnects at it, such as after this device's credentials were lost;
 a different location fails with
 `StorageSetupError::LocationChangeUnsupported`, because the store's other
-devices still use the old one.
+devices still use the old one. Setup doesn't reconnect to a storage service:
+`setup_storage_service` fails with the same error once the store has storage, and
+a device that lost its credentials restores with its code.
 
 ## Dropbox and OneDrive
 
@@ -207,7 +213,7 @@ system's firewall or forward a port of the router.
 - Call `computer_needed()` when the app comes to the front or the person opens
   something that the computer has. A device that waits between two tries then
   tries at once.
-- An invite takes `InviteAccess::KeepingComputer`. There is no account to share
+- An invite takes `InviteAccess::Keeper`. There is no account to share
   with and no key to hand over.
 - A device accepts the computer by its public key, which the codes carry, at
   whichever address it answers. Coven makes the key pair at setup and keeps it in
@@ -228,6 +234,45 @@ system's firewall or forward a port of the router.
 - With the folder gone, requests fail with `StorageFailure::ContainerNotFound`.
   Coven never makes an empty one in its place.
 - `coven_library_bytes` gives the folder's size in its `storage` row.
+
+## A storage service
+
+A storage service is a program that the maker of an app runs for households with
+no cloud account they want to use. The service stores the store's encrypted
+objects and has no key that opens one. Coven has the service's rules, in the crate
+`coven-service`, and runs no service itself.
+
+```rust
+let address = ServiceAddress::new("https://cloud.example.net")?;
+handle.setup_storage_service(address, permit, show_setup_step).await?;
+```
+
+The person makes no account. A *permit*, which whoever runs the service signs,
+names the store, how many bytes it may store, and the day that amount ends. How a
+person gets a permit is the app's business.
+
+- Objects of up to 64 KiB go through the service. Larger ones go straight between
+  the device and the service's storage supplier, by links that the service signs.
+  No device gets a key of the supplier.
+- The service decides what is at each path, so one device wins slot 41 whatever
+  the supplier does.
+- The service lets in the devices that belong to the store. A device that claims
+  a slot tells it what the slot's entry changes, such as Ben's removal. The
+  service refuses his next request, and his phone stops for good.
+- An invite takes `InviteAccess::Keeper`, and a restore needs the restore code
+  alone.
+- `storage_amount()` tells the amount, its end and what is used. Once the store
+  has used up its amount, or the amount has ended, new files fail with
+  `StorageFailure::StorageFull`, and stay queued. Rows still sync, and so do files
+  of bound references, such as covers. The service deletes nothing.
+- `present_storage_permit(permit)` gives the service a later permit.
+- The service limits each store's requests and downloaded bytes. When a store
+  passes a limit, its devices get `RateLimited`. The limit on downloads delays
+  downloads alone.
+- A store can't move to a service or away from one.
+
+[Threat model](/docs/threat-model#a-storage-service) says what whoever runs the
+service sees.
 
 ## S3 services
 

@@ -119,7 +119,11 @@ pub async fn decide_creation(
             let bytes =
                 slot_object::seal_bounded(&claimed, &header, &frame, prefix, &held, &author)?;
             *kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(bytes.clone());
-            Ok::<_, SyncError>(ClaimAttempt { path: claimed.clone(), bytes: Cursor::new(bytes) })
+            Ok::<_, SyncError>(ClaimAttempt {
+                membership: None,
+                path: claimed.clone(),
+                bytes: Cursor::new(bytes),
+            })
         })
         .await?;
     let bytes = sealed

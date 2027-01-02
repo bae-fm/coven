@@ -32,6 +32,10 @@ fn each_kind_of_access_round_trips() {
     let another = coven_crypto::ComputerKeys::generate().unwrap().public();
     assert!(computer.same_kind(&MemberAccess::KeepingComputer { key: another }));
     assert!(!computer.same_credential(&MemberAccess::KeepingComputer { key: another }));
+    let service = MemberAccess::StorageService;
+    assert_eq!(encode(&service).unwrap(), [3]);
+    assert_eq!(decode(&[3]).unwrap(), service);
+    assert!(service.same_credential(&service) && !service.same_kind(&computer));
 }
 
 #[test]
@@ -42,8 +46,8 @@ fn a_key_id_is_bounded_and_the_kind_tagged() {
         Err(Error::Limit { field: "member access", actual: 1025, maximum: 1024 })
     ));
     let mut bytes = encode(&MemberAccess::S3AccessKey { access_key_id: "key".into() }).unwrap();
-    bytes[0] = 3;
-    assert!(matches!(decode(&bytes), Err(Error::UnknownTag { field: "member access", tag: 3 })));
+    bytes[0] = 4;
+    assert!(matches!(decode(&bytes), Err(Error::UnknownTag { field: "member access", tag: 4 })));
 }
 
 #[test]

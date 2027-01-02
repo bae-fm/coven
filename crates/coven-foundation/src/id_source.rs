@@ -175,9 +175,12 @@ pub trait IdSource: Send + Sync {
 /// A shared source of new ids.
 pub type IdSourceRef = Arc<dyn IdSource>;
 
-/// Random UUIDv4 ids, independent of the clock (E1).
+/// Random UUIDv4 ids, independent of the clock (E1). WebAssembly has no random
+/// source of its own: a service there takes ids from the host that runs it.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct UuidIds;
 
+#[cfg(not(target_arch = "wasm32"))]
 impl IdSource for UuidIds {
     fn new_id(&self) -> Uuid {
         Uuid::new_v4()

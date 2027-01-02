@@ -33,6 +33,7 @@ pub fn prepare<T>(
     let result = consume(PreparedClaim {
         attempt: ClaimAttempt {
             path: attempt.path,
+            membership: attempt.membership,
             bytes: PreparedBytes {
                 db,
                 chunk: 0,

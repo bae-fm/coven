@@ -153,8 +153,9 @@ pub(super) async fn join_sign_in(
 
 /// How bootstrap reaches `data`: an S3 key, the Apple account, the store's
 /// `storage` folder on this computer, the computer that keeps the store, to
-/// which `introduction` names this device and `reach` leads, or the sign-in in `custody`, with
-/// the tokens it holds now.
+/// which `introduction` names this device and `reach` leads, the storage service
+/// that keeps it, which hears the introduction too, or the sign-in in `custody`,
+/// with the tokens it holds now.
 pub(super) fn provider_auth(
     data: &ConnectionCredentials,
     custody: &SignInCustody,
@@ -173,6 +174,10 @@ pub(super) fn provider_auth(
         (StorageCredentials::CloudKit, SignInCustody::None) => ProviderAuth::CloudKit,
         (StorageCredentials::OwnComputer(access), SignInCustody::None) => {
             ProviderAuth::own_computer(access.clone(), objects, Arc::new(introduction), reach)
+        }
+        (StorageCredentials::StorageService(access), SignInCustody::None) => {
+            let introduction = Arc::new(introduction);
+            ProviderAuth::StorageService { access: access.clone(), introduction }
         }
         _ => {
             return Err(SyncError::from(

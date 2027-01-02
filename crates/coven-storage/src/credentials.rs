@@ -80,6 +80,9 @@ pub enum StorageCredentials {
     CloudKit,
     /// What this device has for a store that a computer keeps.
     OwnComputer(OwnComputerAccess),
+    /// The access pair with which this device signs its requests to a storage
+    /// service.
+    StorageService(coven_crypto::AccessKeys),
 }
 
 /// What a device has for a store that a computer keeps (§20.2).

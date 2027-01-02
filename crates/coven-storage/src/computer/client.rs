@@ -60,6 +60,7 @@ impl ComputerClient {
             .map_err(|error| own_computer_error(StorageFailure::InvalidConfiguration, error))?;
         let bugs = reach.bugs().clone();
         let connections = Arc::new(Connections::new(
+            *key,
             addresses.clone(),
             access.public(),
             tls,
@@ -288,7 +289,7 @@ impl ProviderOps for ComputerClient {
         match self.answer(Request::ResumeUpload(told(session)?)).await? {
             Reply::Resumed { published } => {
                 if published {
-                    session.published_on_computer();
+                    session.published();
                 }
                 Ok(())
             }
@@ -319,7 +320,7 @@ impl ProviderOps for ComputerClient {
         publication.check()?;
         let request = Request::FinishUpload(told(session)?);
         self.done(request, &[], &ByteProgress::unread()).await?;
-        session.published_on_computer();
+        session.published();
         Ok(())
     }
 

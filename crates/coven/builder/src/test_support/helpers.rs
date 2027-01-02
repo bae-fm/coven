@@ -333,7 +333,8 @@ pub fn as_coded(mut location: StorageConfig) -> StorageConfig {
         | StorageConfig::OneDrive { folder_label, .. } => *folder_label = None,
         StorageConfig::S3 { .. }
         | StorageConfig::CloudKit { .. }
-        | StorageConfig::OwnComputer { .. } => {}
+        | StorageConfig::OwnComputer { .. }
+        | StorageConfig::StorageService { .. } => {}
     }
     location
 }

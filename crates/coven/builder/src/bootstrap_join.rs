@@ -186,8 +186,8 @@ pub(super) async fn prepare_request(
         InviteStorage::S3 { invitation, credentials } => {
             (invitation, StorageCredentials::S3(credentials), SignInCustody::None)
         }
-        InviteStorage::OwnComputer { invitation, maker, signature } => {
-            let access = own_computer_access(builder, code.store, invitation.location())?;
+        InviteStorage::Kept { invitation, maker, signature } => {
+            let credentials = kept_access(builder, code.store, invitation.location())?;
             statement = Some(CodeStatement::from_code(
                 maker,
                 code.inviting_writer,
@@ -195,7 +195,7 @@ pub(super) async fn prepare_request(
                 code.expires_at,
                 signature,
             ));
-            (invitation, StorageCredentials::OwnComputer(access), SignInCustody::None)
+            (invitation, credentials, SignInCustody::None)
         }
         InviteStorage::Account(invitation) => match invitation.location().provider() {
             CloudProvider::CloudKit => {
@@ -209,7 +209,7 @@ pub(super) async fn prepare_request(
                         .await?;
                 (invitation, StorageCredentials::OAuth(tokens), custody)
             }
-            CloudProvider::S3 | CloudProvider::OwnComputer => {
+            CloudProvider::S3 | CloudProvider::OwnComputer | CloudProvider::StorageService => {
                 unreachable!("decoding gives an account's invitation on other providers alone")
             }
         },
@@ -228,8 +228,8 @@ impl InviteJoin {
         self.identity.identity()
     }
 
-    /// The statement by which a computer that keeps the store lets the join
-    /// place its request (§13.2).
+    /// The statement by which a computer or a storage service that keeps the
+    /// store lets the join place its request (§13.2).
     pub(super) fn statement(&self) -> Option<CodeStatement> {
         self.statement.clone()
     }

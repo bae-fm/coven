@@ -11,7 +11,7 @@ use coven_foundation::files::OriginalProblem;
 use coven_foundation::id_source::{DeviceId, KeyId, MemberId, ObjectId, StoreId};
 use coven_merge::slot;
 use coven_merge::Audience;
-use coven_storage::{ComputerStop, ComputerStopKind, OAuthAccess, ObjectPath};
+use coven_storage::{KeeperStop, KeeperStopKind, OAuthAccess, ObjectPath};
 use serde_json::{json, Value};
 use std::num::NonZeroU64;
 use std::time::{Duration, UNIX_EPOCH};
@@ -27,7 +27,7 @@ fn failures() -> Vec<StorageFailure> {
         ComputerNotReached,
         ComputerUnavailable,
         AnotherStore,
-        Stopped(ComputerStop { kind: ComputerStopKind::DeviceRemoved, slot: NonZeroU64::MIN }),
+        Stopped(KeeperStop { kind: KeeperStopKind::DeviceRemoved, slot: NonZeroU64::MIN }),
         NotAdmitted { ended: false },
         InviteEnded,
         CatchUpRequired,
@@ -44,6 +44,12 @@ fn failures() -> Vec<StorageFailure> {
         ClockSkew,
         OwnLocationRequired,
         QuotaExceeded,
+        StorageFull(coven_storage::StorageFull {
+            limit: coven_storage::StorageLimit::Amount,
+            amount: 2,
+            used: 2,
+        }),
+        PermitRefused(coven_storage::PermitRefusal::NotSigned),
         RateLimited,
         InvalidConfiguration,
         Refused,
@@ -96,6 +102,8 @@ fn failure_name(failure: StorageFailure) -> &'static str {
         ClockSkew => "clockSkew",
         OwnLocationRequired => "ownLocationRequired",
         QuotaExceeded => "quotaExceeded",
+        StorageFull(_) => "storageFull",
+        PermitRefused(_) => "permitRefused",
         RateLimited => "rateLimited",
         InvalidConfiguration => "invalidConfiguration",
         Refused => "refused",

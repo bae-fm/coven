@@ -44,7 +44,8 @@ impl ConnectionCredentials {
                     Err(StorageFailure::AccessNotGranted { required }.into())
                 }
             }
-            (CloudProvider::CloudKit, StorageCredentials::CloudKit) => Ok(()),
+            (CloudProvider::CloudKit, StorageCredentials::CloudKit)
+            | (CloudProvider::StorageService, StorageCredentials::StorageService(_)) => Ok(()),
             (CloudProvider::OwnComputer, StorageCredentials::OwnComputer(access)) => {
                 match (access, &self.location) {
                     (OwnComputerAccess::Keeping(keys), StorageConfig::OwnComputer { key, .. })

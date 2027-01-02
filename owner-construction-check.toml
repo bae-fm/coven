@@ -38,6 +38,7 @@ crate_order = [
     "coven-crypto",
     "coven-merge",
     "coven-format",
+    "coven-service",
     "coven-kept-objects",
     "coven-schema",
     "coven-database-base",
@@ -553,6 +554,8 @@ task_types = [
     "coven_kept_objects::plain::PlainBytes",
     # One read of an object on the computer that keeps the store.
     "coven_storage::providers::own_computer::object::KeptBody",
+    # One read of an object by the links that a storage service signs (§20.11).
+    "coven_storage::providers::storage_service::download::LinkedBody",
     # Where one listing of the store's storage folder is.
     "coven_storage::providers::own_computer::walk::ObjectWalk",
     # One connection between a device and the computer that keeps the store,
@@ -1820,6 +1823,8 @@ tables = [
 # call that changes the list stops waiting.
 "crates/coven-storage/src/computer/server/address_file.rs" = ["numbered"]
 "crates/coven-storage/src/providers/dropbox.rs" = ["DropboxStorage::new"]
+# A device's end of a store that a storage service keeps (§20.11).
+"crates/coven-storage/src/providers/storage_service.rs" = ["StorageServiceClient::new"]
 "crates/coven-storage/src/providers/oauth.rs" = [
     "OAuthFlow::new",
     # The app's sign-in clients with the HTTP client coven sends their token
@@ -1952,6 +1957,9 @@ tables = [
 # Making the storage folder runs on a blocking task to its end, also once
 # setup's caller stops waiting (§20.3).
 "crates/coven/base/src/storage_setup_own_computer.rs" = ["make_folder"]
+# The setup of a storage service makes the library on a connection of its own,
+# before the store has one (§20.11).
+"crates/coven/base/src/storage_setup_service.rs" = ["StorageConnections::setup_service"]
 # The app's serving of the store starts the server with the rule by which it
 # judges devices. Reading history forward for one of them runs to its end, and so
 # does recording the list's number that one of them raised, also once that device
@@ -2005,9 +2013,9 @@ tables = [
 # Restore connects through the builder's held sign-in.
 "crates/coven/builder/src/restore_credentials.rs" = [
     "restore_connection",
-    # The pair in this device's custody, when this computer keeps the store
-    # (§20.2).
-    "own_computer_access",
+    # The pair in this device's custody, when this computer or a storage
+    # service keeps the store (§20.2, §20.11).
+    "kept_access",
 ]
 # A join keeps its sign-in in the device custody it composes for the store,
 # beside its saved code (§13.2).

@@ -26,13 +26,14 @@ pub(crate) async fn upload_bytes(
     storage: &crate::StorageConnection<impl crate::ProviderOps + ?Sized>,
     path: &ObjectPath,
     bytes: &[u8],
+    note: &crate::ObjectNote,
     sent: &crate::ByteProgress,
     single_request: impl Future<Output = Result<Option<crate::StoredObject>, StorageError>> + Send,
 ) -> Result<Option<crate::StoredObject>, StorageError> {
     if !goes_in_parts(storage, bytes.len() as u64) {
         return single_request.await;
     }
-    let mut session = storage.begin_upload_checked(path, bytes.len() as u64).await?;
+    let mut session = storage.begin_upload_checked(path, bytes.len() as u64, note).await?;
     let upload = async {
         while let Some(part) = session.parts_to_send().first().cloned() {
             let confirmed = session.confirmed_bytes();

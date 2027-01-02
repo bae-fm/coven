@@ -6,7 +6,7 @@ use coven_database::{DbError, Removal, StoreState};
 use coven_foundation::files::{FileError, ObservationError, StoreLockError};
 use coven_foundation::id_source::{KeyId, MemberId};
 use coven_merge::Audience;
-use coven_storage::{ComputerStop, ComputerStopKind, ObjectPath, StorageError, StorageFailure};
+use coven_storage::{KeeperStop, KeeperStopKind, ObjectPath, StorageError, StorageFailure};
 use std::sync::Arc;
 
 /// Why `confirm_device_cut_off` refused (§14.2, §20.9). Each is a reason the
@@ -539,15 +539,15 @@ impl From<StorageError> for SyncError {
 
 /// The computer that keeps the store told this device that it stopped: the
 /// same stop as one that a slot applies (§14.1).
-impl From<ComputerStop> for SyncError {
-    fn from(stop: ComputerStop) -> Self {
+impl From<KeeperStop> for SyncError {
+    fn from(stop: KeeperStop) -> Self {
         match stop.kind {
-            ComputerStopKind::DeviceRemoved => Self::Removed(Removal::Device),
-            ComputerStopKind::MemberRemoved => Self::Removed(Removal::Member),
-            ComputerStopKind::DeviceReplaced => {
+            KeeperStopKind::DeviceRemoved => Self::Removed(Removal::Device),
+            KeeperStopKind::MemberRemoved => Self::Removed(Removal::Member),
+            KeeperStopKind::DeviceReplaced => {
                 Self::DeviceIdInUse(crate::DeviceIdEvidence::Replaced)
             }
-            ComputerStopKind::MemberKeysReplaced { member } => {
+            KeeperStopKind::MemberKeysReplaced { member } => {
                 Self::MemberKeysReplaced { member, by: None }
             }
         }

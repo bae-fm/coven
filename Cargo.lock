@@ -755,6 +755,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "coven-service"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "coven-crypto",
+ "coven-format",
+ "coven-foundation",
+ "futures-util",
+ "hex",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "coven-storage"
 version = "0.1.0"
 dependencies = [
@@ -768,6 +786,7 @@ dependencies = [
  "coven-foundation",
  "coven-kept-objects",
  "coven-merge",
+ "coven-service",
  "futures-util",
  "hex",
  "http",

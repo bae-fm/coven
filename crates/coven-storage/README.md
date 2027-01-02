@@ -1,8 +1,9 @@
 # coven-storage
 
 Encrypted object storage for S3, Dropbox, OneDrive, native
-CloudKit on Apple platforms, and a folder on the computer that keeps a store,
-with the server and the client by which other devices reach that folder. This crate owns provider requests, transfer sessions, account
+CloudKit on Apple platforms, a storage service that keeps stores, and a folder on
+the computer that keeps a store, with the server and the client by which other
+devices reach that folder. This crate owns provider requests, transfer sessions, account
 sharing and recipient acceptance. Sync owns sequence claims, member/invite accounting, retention eligibility
 and adjacent-chunk grouping.
 Credentials and session recordings are supplied by owners; this crate does not
@@ -23,8 +24,8 @@ inside the complete object; callers may combine neighbouring encrypted chunks
 in a request up to 1 MiB.
 
 `single_request_limit` exposes the adapter's body threshold: S3 5 GiB,
-Dropbox 150 MiB, OneDrive 250,000,000 bytes, CloudKit 8 MiB, and the folder on
-the computer that keeps a store 8 MiB. OneDrive uses
+Dropbox 150 MiB, OneDrive 250,000,000 bytes, CloudKit 8 MiB, the folder on
+the computer that keeps a store 8 MiB, and a storage service 64 KiB. OneDrive uses
 a decimal byte count conservatively from its published MB value; these are
 adapter routing thresholds, not live measurements of server enforcement.
 [OneDrive content upload](https://learn.microsoft.com/en-us/graph/api/driveitem-put-content?view=graph-rest-1.0).
@@ -105,7 +106,7 @@ live account. See the [procedure](../../spec/coven.md#e6-running-the-certificati
 and [raw evidence](../../spec/storage-certification.md).
 Every live test that reads an env file (`COVEN_LIVE_S3_ENV`,
 `COVEN_LIVE_DROPBOX_ENV`, `COVEN_LIVE_DROPBOX_B_ENV`,
-`COVEN_LIVE_ONEDRIVE_ENV`) reads it through one reader that fails the run on a
+`COVEN_LIVE_ONEDRIVE_ENV`, `COVEN_LIVE_SERVICE_ENV`) reads it through one reader that fails the run on a
 setting its loader does not read, so a misplaced setting is never silently
 ignored. Process settings such as `COVEN_LIVE_S3_PROFILE` stay in the
 environment.
@@ -118,6 +119,7 @@ environment.
 | [CloudKit](src/providers/cloudkit.rs) | Canonical paths as record names in a custom zone; create-once and retained-change-tag replacement, bounded CKAsset reads, paged prefix queries and server publication dates. | Recorded session UUID and 8 MiB asset parts; each part and confirmed boundary saved atomically; destination creation and session publication saved atomically. | Current account compared with zone owner; private read/write zone CKShare, participant removal, share metadata validation and native acceptance. |
 | [The keeping computer](src/providers/own_computer.rs) | One file per object, with its time, id and revision in front of its bytes; a flushed file gets its name in a rename that refuses an occupied one, floor replacement at the observed revision, folder flush before each answer, delete. | Recorded session UUID and 8 MiB parts in one file under `.coven-uploads`; a flush confirms each part, and a rename publishes the file. | None: grant and revoke return `InvalidConfiguration`. The server lets a device in by the store's history ([`access.rs`](src/computer/access.rs)). |
 | [Another device's computer](src/computer/client.rs) | Each operation is an exchange on a TLS 1.3 connection ([`wire.rs`](src/computer/wire.rs), format.md D15), which either end accepts by its public key alone. [The server](src/computer/server.rs) runs it on the folder as above. | As on the keeping computer, one part in an exchange. | None, as above. |
+| [A storage service](src/providers/storage_service.rs) | One signed request for each operation ([format.md D16](../../spec/format.md#d16-the-requests-to-a-storage-service)), with an object of up to 64 KiB in it. The service orders a store's requests and answers a larger read with a link to its supplier. | The device makes the upload's UUID and records it. Each part is a PUT to a link that the service signs for its length and SHA-256; the service lists the parts that arrived and completes the upload. | None, as above. The service lets a device in by what the members' devices tell it ([§14.2](../../spec/coven.md#142-provider-access)). |
 
 OAuth uses each device's account and one presenter-based flow. The presenter
 opens an authorization URL and returns the complete redirect or cancellation;

@@ -4,6 +4,7 @@ use coven_database_base::internal_schema::WRITE_DEVICE_SQL;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_encoding::{counter, damaged};
 use coven_database_base::{DbError, OperationId};
+use coven_format::membership::MembershipChange;
 use coven_format::path::ObjectPath;
 use coven_foundation::id_source::DeviceId;
 use sqlive::rusqlite::params;
@@ -22,6 +23,9 @@ pub enum ClaimWork {
 pub struct ClaimAttempt<R> {
     /// The exact path bound by the sealed envelope.
     pub path: ObjectPath,
+    /// What the slot's entry changes of who belongs to the store, which a
+    /// storage service learns with the request (§20.11).
+    pub membership: Option<MembershipChange>,
     /// The complete sealed bytes, reused for an uncertain request.
     pub bytes: R,
 }
@@ -167,9 +171,15 @@ pub fn append(
     let crate::sending::claim_preparation::PreparedClaim { mut attempt, digest, size } = prepared;
     let ordinal: i64 = db.query_row("SELECT coalesce(max(attempt),0)+1 FROM _coven_claim_attempts WHERE device=?1 AND number=?2",
         params![device,number.to_be_bytes()], |r|r.get(0))?;
+    let membership = attempt
+        .membership
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(DbError::StateEncoding)?;
     db.execute(
-        "INSERT INTO _coven_claim_attempts(device,number,attempt,path) VALUES(?1,?2,?3,?4)",
-        params![device, number.to_be_bytes(), ordinal, attempt.path.as_str()],
+        "INSERT INTO _coven_claim_attempts(device,number,attempt,path,membership) VALUES(?1,?2,?3,?4,?5)",
+        params![device, number.to_be_bytes(), ordinal, attempt.path.as_str(), membership],
     )?;
     for chunk in 0i64.. {
         let bytes = read_chunk(&mut attempt.bytes)?;
@@ -468,13 +478,24 @@ pub struct ClaimUpload {
     pub size: u64,
     /// Opaque provider session retained after each confirmed part.
     pub session: Option<Vec<u8>>,
+    /// The attempt's change of who belongs to the store.
+    pub membership: Option<MembershipChange>,
 }
 
 /// The upload session of the open claim.
 pub fn upload(db: &StoreSql) -> Result<ClaimUpload, DbError> {
     let claim = metadata(db)?.ok_or(DbError::NoClaim)?;
-    Ok(db.query_row("SELECT size,session FROM _coven_claim_attempts WHERE device=?1 AND number=?2 ORDER BY attempt DESC LIMIT 1",
-        params![claim.device, claim.number.to_be_bytes()], |row| Ok(ClaimUpload {size: counter(row.get(0)?)?, session: row.get(1)?}))?)
+    let (size, session, membership): (_, _, Option<String>) = db.query_row(
+        "SELECT size,session,membership FROM _coven_claim_attempts
+         WHERE device=?1 AND number=?2 ORDER BY attempt DESC LIMIT 1",
+        params![claim.device, claim.number.to_be_bytes()],
+        |row| Ok((counter(row.get(0)?)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let membership = membership
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .map_err(|_damaged| DbError::DamagedDatabase)?;
+    Ok(ClaimUpload { size, session, membership })
 }
 
 /// Save `session` as the open claim's upload session.
@@ -517,7 +538,7 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
         "INSERT INTO _coven_upload_claims SELECT device,n,counter(1) FROM fixture;
          INSERT INTO _coven_claim_counters SELECT n,n FROM fixture;
          INSERT INTO _coven_claim_journal SELECT device,n,NULL,i,'landed',1 FROM fixture WHERE i=1;
-         INSERT INTO _coven_claim_attempts SELECT counter(1),counter(1),i,'store/seq/' || i,key,counter(32),NULL FROM fixture;
+         INSERT INTO _coven_claim_attempts SELECT counter(1),counter(1),i,'store/seq/' || i,key,counter(32),NULL,NULL FROM fixture;
          INSERT INTO _coven_claim_chunks SELECT counter(1),counter(1),i,0,key FROM fixture;",
     )
     .unwrap();

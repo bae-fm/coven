@@ -49,13 +49,22 @@ pub enum ProviderAuth {
         /// How this device reaches that computer.
         reach: Arc<crate::ComputerReach>,
     },
+    /// A store that a storage service keeps.
+    StorageService {
+        /// This device's access pair.
+        access: AccessKeys,
+        /// What this device tells the service, and where it keeps a stop that
+        /// the service answers.
+        introduction: Arc<dyn crate::Introduction>,
+    },
 }
 
 impl ProviderAuth {
     /// Committed credentials, with the custody that refreshes an OAuth
     /// sign-in, the `objects` of the store's storage folder, which a store that
     /// this computer keeps has, and this device's `introduction` to another
-    /// computer that keeps it, which it reaches through `reach`.
+    /// computer that keeps it, which it reaches through `reach`, or to a storage
+    /// service.
     pub fn new(
         credentials: StorageCredentials,
         custody: Arc<dyn TokenCustody>,
@@ -69,6 +78,9 @@ impl ProviderAuth {
             StorageCredentials::CloudKit => Self::CloudKit,
             StorageCredentials::OwnComputer(access) => {
                 Self::own_computer(access, objects, introduction, reach)
+            }
+            StorageCredentials::StorageService(access) => {
+                Self::StorageService { access, introduction }
             }
         }
     }
@@ -102,6 +114,9 @@ impl ProviderAuth {
             }
             Self::AnotherComputer { access, .. } => {
                 StorageCredentials::OwnComputer(OwnComputerAccess::Elsewhere(access.clone()))
+            }
+            Self::StorageService { access, .. } => {
+                StorageCredentials::StorageService(access.clone())
             }
         }
     }

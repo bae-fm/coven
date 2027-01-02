@@ -159,26 +159,33 @@ pub(crate) fn make_invite(
 /// The storage access an invite grants, as the location allows it: a
 /// provider account to share with, on S3 a key the person made for the
 /// invitee or the one this device connects with, read from `custody`, or the
-/// computer that keeps the store.
+/// computer or the storage service that keeps the store.
 fn invite_grant(
     access: InviteAccess,
     location: &coven_storage::StorageConfig,
     custody: &coven_sync_keys::DeviceCredentials,
 ) -> Result<InviteGrant, SyncError> {
     let provider = location.provider();
-    if let coven_storage::StorageConfig::OwnComputer { key, .. } = location {
+    let kept = match location {
+        coven_storage::StorageConfig::OwnComputer { key, .. } => {
+            Some(InviteGrant::KeepingComputer { key: *key })
+        }
+        coven_storage::StorageConfig::StorageService { .. } => Some(InviteGrant::StorageService),
+        _ => None,
+    };
+    if let Some(grant) = kept {
         return match access {
-            InviteAccess::KeepingComputer => Ok(InviteGrant::KeepingComputer { key: *key }),
+            InviteAccess::Keeper => Ok(grant),
             InviteAccess::ProviderAccount { .. }
             | InviteAccess::S3AccessKey { .. }
             | InviteAccess::HeldS3AccessKey => Err(StorageFailure::InvalidConfiguration
-                .with_source("a computer that keeps a store shares it with no account and no key")
+                .with_source("the store's keeper shares it with no account and no key")
                 .into()),
         };
     }
     match access {
-        InviteAccess::KeepingComputer => Err(StorageFailure::InvalidConfiguration
-            .with_source("no computer keeps the store")
+        InviteAccess::Keeper => Err(StorageFailure::InvalidConfiguration
+            .with_source("no computer or storage service keeps the store")
             .into()),
         InviteAccess::ProviderAccount { email } => {
             let email = MemberAccess::normalized_account(&email);

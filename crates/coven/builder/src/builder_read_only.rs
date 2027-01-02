@@ -44,18 +44,19 @@ impl CovenBuilder {
                 let credentials =
                     device_credentials(self.keychain.clone(), store, in_directory.clone(), oauth);
                 let data = credentials.connection()?;
-                // A computer elsewhere that keeps the store hears this
-                // member's statement. No other storage needs the identity, so
+                // A computer elsewhere or a storage service that keeps the
+                // store hears this member's statement. No other storage needs the identity, so
                 // its custody stays locked.
                 let identity = match data.as_ref().map(|data| &data.credentials) {
-                    Some(StorageCredentials::OwnComputer(OwnComputerAccess::Elsewhere(_))) => {
-                        Some(Self::make_session(
-                            self.identity,
-                            &in_directory,
-                            store,
-                            Arc::new(StoreKeychain::new(self.keychain.clone(), store)),
-                        )?)
-                    }
+                    Some(
+                        StorageCredentials::OwnComputer(OwnComputerAccess::Elsewhere(_))
+                        | StorageCredentials::StorageService(_),
+                    ) => Some(Self::make_session(
+                        self.identity,
+                        &in_directory,
+                        store,
+                        Arc::new(StoreKeychain::new(self.keychain.clone(), store)),
+                    )?),
                     _ => None,
                 };
                 let location = credentials.location()?;
@@ -70,8 +71,8 @@ impl CovenBuilder {
             KeptObjects::new(database.kept_storage().map_err(CovenError::from)?, files.clone());
         let storage: Option<Arc<dyn Storage>> = match data {
             Some(data) => {
-                // Another computer that keeps the store hears which device
-                // reads.
+                // Another computer or a storage service that keeps the store
+                // hears which device reads.
                 let introduction = coven_sync::SessionIntroduction::new(
                     store,
                     device,

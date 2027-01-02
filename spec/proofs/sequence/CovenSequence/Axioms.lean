@@ -776,6 +776,11 @@ import SequenceApply
 #print axioms CovenSequence.ComputerAccess.keeper_never_removed
 #print axioms CovenSequence.ComputerAccess.told_outcome_true
 #print axioms CovenSequence.ComputerAccess.stopped_for_open_claim_is_false
+#print axioms CovenSequence.ServiceAccess.roster_is_history
+#print axioms CovenSequence.ServiceAccess.what_was_read_is_in_the_log
+#print axioms CovenSequence.ServiceAccess.late_copy_makes_an_admin_again
+#print axioms CovenSequence.ServiceAccess.removal_stops_at_once
+#print axioms CovenSequence.ServiceAccess.both_pairs_keep_the_way_in
 #print axioms CovenSequence.OperationFailure.step_inv
 #print axioms CovenSequence.OperationFailure.steps_inv
 #print axioms CovenSequence.OperationFailure.running_applied

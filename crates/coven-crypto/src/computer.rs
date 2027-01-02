@@ -78,14 +78,19 @@ impl ComputerKeys {
 
     /// Sign bytes with the private half.
     pub(crate) fn sign(&self, bytes: &[u8]) -> Signature {
-        let signed = ed25519_dalek::SigningKey::from_bytes(&self.0).sign(bytes);
-        Signature::from_bytes(signed.to_bytes())
+        sign(&self.0, bytes)
     }
 
     /// The private half as a PKCS #8 document, for the TLS handshake.
     pub fn to_pkcs8(&self) -> Zeroizing<Vec<u8>> {
         pkcs8(&self.0)
     }
+}
+
+/// The signature of `bytes` by an Ed25519 private key.
+pub(crate) fn sign(private: &[u8; 32], bytes: &[u8]) -> Signature {
+    let signed = ed25519_dalek::SigningKey::from_bytes(private).sign(bytes);
+    Signature::from_bytes(signed.to_bytes())
 }
 
 /// The public half of an Ed25519 private key.

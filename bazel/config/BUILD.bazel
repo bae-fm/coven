@@ -17,6 +17,7 @@ string_flag(
         "windows_x86_64",
         "android_arm64",
         "android_arm64_no_features",
+        "storage_service",
     ],
 )
 
@@ -48,6 +49,12 @@ config_setting(
 config_setting(
     name = "android_arm64_no_features",
     flag_values = {":bridge": "android_arm64_no_features"},
+)
+
+# cargo check -p coven-service for WebAssembly
+config_setting(
+    name = "storage_service",
+    flag_values = {":bridge": "storage_service"},
 )
 
 rust_exec_settings()

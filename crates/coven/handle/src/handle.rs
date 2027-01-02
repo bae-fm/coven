@@ -53,6 +53,7 @@ use coven_crypto::custody::{StoreCustody, StoreKeychain};
 use coven_database::{LiveReads, StoreDatabase};
 use coven_foundation::clock::ClockRef;
 use coven_foundation::locks::lock_unpoisoned;
+use coven_storage::{ServiceAddress, StorageAmount};
 use std::sync::{Arc, Mutex};
 
 /// A shared handle to the open store and its running work (Appendix F.4).
@@ -279,6 +280,35 @@ impl CovenHandle {
         let (progress, watched) = tokio::sync::watch::channel(None);
         let setup = self.storage.setup_own_computer(progress);
         coven_foundation::progress::forward(watched, setup, on_progress).await
+    }
+    /// Keep the store at the storage service at `address`, by a permit that
+    /// whoever runs the service signed: the permit makes the store's library
+    /// there and sets how much storage it has (§20.11). A store that has
+    /// storage fails with `StorageSetupError::LocationChangeUnsupported`.
+    /// `on_progress` is called on this task with each step as it runs (E1).
+    pub async fn setup_storage_service(
+        &self,
+        address: ServiceAddress,
+        permit: String,
+        on_progress: impl Fn(Progress<StorageSetupStep>),
+    ) -> Result<StorageSetup, StorageSetupError> {
+        let (progress, watched) = tokio::sync::watch::channel(None);
+        let setup = self.storage.setup_service(address, permit, progress);
+        coven_foundation::progress::forward(watched, setup, on_progress).await
+    }
+    /// Give the storage service that keeps the store a later permit, which sets
+    /// how much storage the store has and until when. This device's uploads
+    /// that found no room then try again at once. One that the service doesn't
+    /// take fails with `StorageFailure::PermitRefused`.
+    pub async fn present_storage_permit(&self, permit: &str) -> Result<(), SyncError> {
+        self.storage.present_permit(permit).await?;
+        self.files.ask_uploads_again()
+    }
+    /// How much storage the store has at the storage service that keeps it, and
+    /// what is used of it. Storage of another kind fails with
+    /// `StorageFailure::InvalidConfiguration`.
+    pub async fn storage_amount(&self) -> Result<StorageAmount, SyncError> {
+        self.storage.storage_amount().await
     }
     /// Cancel the storage setup running on this store (§11.6). Before its
     /// point of no return setup undoes what it wrote, fails with

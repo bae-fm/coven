@@ -23,6 +23,9 @@ pub enum MemberAccess {
         /// The computer's public key, which is the store's location.
         key: coven_crypto::ComputerKey,
     },
+    /// The member reaches the storage service that keeps the store by their
+    /// pair: no account and no key stands for them (§20.11).
+    StorageService,
 }
 
 /// `MemberAccess::from_columns` returns this error when a row holds both an
@@ -36,7 +39,7 @@ impl MemberAccess {
     /// `coven_members` row hold, from the columns themselves or from the
     /// text a JSON object of them holds (api.md E4): `None` when both are
     /// NULL, as for the store's creator until Set up storage records theirs,
-    /// and for a member of a store that a computer keeps.
+    /// and for a member of a store that a computer or a storage service keeps.
     pub fn from_columns(
         account: Option<String>,
         access_key_id: Option<String>,
@@ -50,8 +53,8 @@ impl MemberAccess {
     }
 
     /// Whether both name the same credential: one account, compared without
-    /// case or surrounding space, one S3 key id, or the one computer that
-    /// keeps the store.
+    /// case or surrounding space, one S3 key id, or the one computer or
+    /// storage service that keeps the store.
     pub fn same_credential(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::ProviderAccount(a), Self::ProviderAccount(b)) => Self::same_account(a, b),
@@ -59,6 +62,7 @@ impl MemberAccess {
                 a == b
             }
             (Self::KeepingComputer { key: a }, Self::KeepingComputer { key: b }) => a == b,
+            (Self::StorageService, Self::StorageService) => true,
             _ => false,
         }
     }
@@ -75,13 +79,14 @@ impl MemberAccess {
     }
 
     /// Whether both are the same kind of access: provider accounts, S3 keys,
-    /// or the computer that keeps the store.
+    /// the computer that keeps the store, or the storage service that does.
     pub fn same_kind(&self, other: &Self) -> bool {
         matches!(
             (self, other),
             (Self::ProviderAccount(_), Self::ProviderAccount(_))
                 | (Self::S3AccessKey { .. }, Self::S3AccessKey { .. })
                 | (Self::KeepingComputer { .. }, Self::KeepingComputer { .. })
+                | (Self::StorageService, Self::StorageService)
         )
     }
 }
@@ -107,6 +112,7 @@ impl Wire for MemberAccess {
                 2u8.put(out)?;
                 key.put(out)
             }
+            Self::StorageService => 3u8.put(out),
         }
     }
     fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
@@ -114,6 +120,7 @@ impl Wire for MemberAccess {
             0 => Ok(Self::ProviderAccount(get_text(input)?)),
             1 => Ok(Self::S3AccessKey { access_key_id: get_text(input)? }),
             2 => Ok(Self::KeepingComputer { key: Wire::get(input)? }),
+            3 => Ok(Self::StorageService),
             tag => Err(Error::UnknownTag { field: "member access", tag }),
         }
     }

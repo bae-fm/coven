@@ -627,6 +627,7 @@ async fn publication_is_rechecked_after_waiting_for_tokens() {
     let publication = crate::PublicationRequest::new(
         gate.clone(),
         crate::ObjectPath::floor(crate::test_utils::STORE_ID),
+        crate::ObjectNote::Plain,
     );
     let tokens = session.tokens.hold().await;
     let mut request =

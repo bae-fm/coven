@@ -41,24 +41,36 @@ pub(super) async fn stream(
     metadata: StoredObject,
     range: Option<ByteRange>,
 ) -> Result<ObjectStream<'static>, StorageError> {
+    let body = match range {
+        Some(range) => ranged(provider, response, &metadata, range).await?,
+        None => HttpBody::new(provider, checked(provider, response).await?),
+    };
+    ObjectStream::new(metadata, range, body)
+}
+
+/// The body of a response that has to have exactly `range` of the object.
+pub(super) async fn ranged(
+    provider: CloudProvider,
+    response: reqwest::Response,
+    metadata: &StoredObject,
+    range: ByteRange,
+) -> Result<HttpBody, StorageError> {
     let response = checked(provider, response).await?;
-    if let Some(range) = range {
-        if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-            return Err(StorageFailure::Protocol.with_source("provider ignored byte range"));
-        }
-        let header = response
-            .headers()
-            .get("content-range")
-            .ok_or_else(|| StorageFailure::Protocol.with_source("missing Content-Range"))?
-            .to_str()
-            .map_err(|error| StorageFailure::Protocol.with_source(error))?;
-        if validate_content_range(header, range)? != metadata.size {
-            return Err(
-                StorageFailure::Protocol.with_source("Content-Range differs from object metadata")
-            );
-        }
+    if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        return Err(StorageFailure::Protocol.with_source("provider ignored byte range"));
     }
-    ObjectStream::new(metadata, range, HttpBody::new(provider, response))
+    let header = response
+        .headers()
+        .get("content-range")
+        .ok_or_else(|| StorageFailure::Protocol.with_source("missing Content-Range"))?
+        .to_str()
+        .map_err(|error| StorageFailure::Protocol.with_source(error))?;
+    if validate_content_range(header, range)? != metadata.size {
+        return Err(
+            StorageFailure::Protocol.with_source("Content-Range differs from object metadata")
+        );
+    }
+    Ok(HttpBody::new(provider, response))
 }
 
 /// At most the first `limit` bytes of `body`, without reading the rest: enough

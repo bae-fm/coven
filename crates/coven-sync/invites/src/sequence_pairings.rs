@@ -171,12 +171,12 @@ pub(crate) fn make_pairing(
         };
         // Both codes are for a person to see (format.md D13).
         let location = location.for_code();
-        let grant = match &location {
-            coven_storage::StorageConfig::OwnComputer { key, .. } => {
+        let grant = match location.keeper() {
+            Some(keeper) => {
                 let statement = coven_crypto::CodeStatement::sign(
                     held.keys(),
                     store.id,
-                    key,
+                    keeper,
                     member,
                     device,
                     id,
@@ -184,7 +184,7 @@ pub(crate) fn make_pairing(
                 );
                 CodeGrant::Statement(statement.signature().clone())
             }
-            _ => CodeGrant::Nothing,
+            None => CodeGrant::Nothing,
         };
         let shared_storage = RestoreStorage { location: location.clone(), grant };
         let shared_code = code(shared_storage)?;

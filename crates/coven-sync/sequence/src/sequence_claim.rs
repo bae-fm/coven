@@ -11,7 +11,7 @@ use coven_format::{
     sequence::SlotHeader,
 };
 use coven_merge::Audience;
-use coven_storage::{StorageFailure, UploadSession};
+use coven_storage::{ObjectNote, StorageFailure, UploadSession};
 use coven_sync_base::{sealed_stream::SealedStream, stream_input::StreamInput, SyncError};
 use coven_sync_files::recorded_upload::{self, UploadSource, Uploaded};
 use coven_sync_history::{next_slot, Session};
@@ -20,6 +20,8 @@ use std::io::{Cursor, Read};
 
 struct ClaimSource {
     database: StoreDatabase,
+    /// What a storage service learns with the slot.
+    note: ObjectNote,
     /// Counts this attempt's bytes for the running pass.
     meter: std::sync::Arc<SlotMeter>,
 }
@@ -33,6 +35,9 @@ impl UploadSource for ClaimSource {
     }
     fn keep_going(&self) -> bool {
         true
+    }
+    fn note(&self) -> ObjectNote {
+        self.note.clone()
     }
     fn hears(&self) -> Option<std::sync::Arc<dyn Fn(u64) + Send + Sync>> {
         let meter = self.meter.clone();
@@ -144,7 +149,11 @@ impl Sequence {
             path,
             upload.size,
             recorded,
-            &mut ClaimSource { database: self.database.clone(), meter: std::sync::Arc::new(meter) },
+            &mut ClaimSource {
+                database: self.database.clone(),
+                note: upload.membership.map_or(ObjectNote::Plain, ObjectNote::Membership),
+                meter: std::sync::Arc::new(meter),
+            },
         )
         .await?
         {
@@ -473,6 +482,7 @@ impl Sequence {
                 let head = coven_format::writes_slot::encode_head(&header, &path, count)?;
                 let input = Cursor::new(head).chain(input);
                 Ok(ClaimAttempt {
+                    membership: None,
                     path: path.clone(),
                     bytes: SealedStream::new(input, path, prefix.encode()?, None, key, author),
                 })

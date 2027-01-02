@@ -9,6 +9,7 @@ use coven_foundation::clock::{within, Clock, FixedClock, SystemClock};
 use coven_foundation::files::KeptStorage;
 use futures_util::stream;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::watch;
 
 /// An address of the Mac on Ana's home network, which no code has.
@@ -285,7 +286,7 @@ async fn the_keeping_computer_keeps_its_list(renewal: Renewal) {
     let mac = match renewal {
         Renewal::Resets => {
             mac.close().await.unwrap();
-            kept_computer::builder(&computer.app)
+            photo_storage::builder(&computer.app)
                 .reset_device(store, "Again", |_| ())
                 .await
                 .unwrap()
@@ -493,7 +494,7 @@ async fn passes_that_find_the_same_floor_reuse_their_connections() {
     const PASSES: usize = 24;
     let (computer, road) = (kept_computer::Computer::kept().await, Route::default());
     let clock = Arc::new(FixedClock::new(SystemClock.now()));
-    let builder = kept_computer::builder(&computer.app).clock(clock.clone());
+    let builder = photo_storage::builder(&computer.app).clock(clock.clone());
     let mac = builder.open(computer.directory.id(), |_| ()).await.unwrap();
     mac.start_sync().await.unwrap();
     for _ in 0..3 {

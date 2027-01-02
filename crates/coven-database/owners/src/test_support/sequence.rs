@@ -89,6 +89,7 @@ pub async fn publish_through(db: &StoreDatabase, through: u64) -> Result<(), DbE
     let claim = db
         .begin_claim(coven_database_domains::ClaimWork::Writes(through), move |_| {
             Ok::<_, coven_database_base::DbError>(coven_database_domains::ClaimAttempt {
+                membership: None,
                 path,
                 bytes: Box::new(std::io::Cursor::new(bytes)),
             })

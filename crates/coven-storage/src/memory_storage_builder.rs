@@ -165,5 +165,9 @@ fn location(provider: CloudProvider) -> StorageConfig {
             )
             .expect("a member's signing key is an Ed25519 key"),
         ),
+        CloudProvider::StorageService => StorageConfig::StorageService {
+            address: crate::ServiceAddress::new("https://storage.example.com")
+                .expect("an address in its one spelling"),
+        },
     }
 }

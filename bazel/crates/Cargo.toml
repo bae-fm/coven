@@ -467,6 +467,51 @@ zstd-0_14_5 = { package = "zstd", version = "=0.14.5", default-features = false 
 zstd-safe-8_4_0 = { package = "zstd-safe", version = "=8.4.0", default-features = false, features = ["alloc", "std"] }
 zstd-sys-2_2_0_zstd_1_6_0 = { package = "zstd-sys", version = "=2.2.0+zstd.1.6.0", default-features = false, features = ["std"] }
 
+[target.wasm32-unknown-unknown.dependencies]
+aead-0_6_1 = { package = "aead", version = "=0.6.1", default-features = false, features = ["alloc"] }
+base64-0_23_1 = { package = "base64", version = "=0.23.1", default-features = true, features = ["alloc", "simd-unsafe", "std"] }
+block-buffer-0_12_1 = { package = "block-buffer", version = "=0.12.1", default-features = false, features = ["zeroize"] }
+cfg-if-1_0_5 = { package = "cfg-if", version = "=1.0.5", default-features = false }
+chacha20-0_10_2 = { package = "chacha20", version = "=0.10.2", default-features = false, features = ["cipher", "xchacha", "zeroize"] }
+chacha20poly1305-0_11_0 = { package = "chacha20poly1305", version = "=0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+cipher-0_5_2 = { package = "cipher", version = "=0.5.2", default-features = false, features = ["block-buffer", "stream-wrapper"] }
+cmov-0_5_4 = { package = "cmov", version = "=0.5.4", default-features = false }
+crypto-common-0_2_2 = { package = "crypto-common", version = "=0.2.2", default-features = false }
+ctutils-0_4_8 = { package = "ctutils", version = "=0.4.8", default-features = false }
+curve25519-dalek-5_1_0 = { package = "curve25519-dalek", version = "=5.1.0", default-features = false, features = ["digest", "precomputed-tables", "zeroize"] }
+deranged-0_5_8 = { package = "deranged", version = "=0.5.8", default-features = true }
+digest-0_11_3 = { package = "digest", version = "=0.11.3", default-features = true, features = ["block-api", "mac", "zeroize"] }
+ed25519-3_0_0 = { package = "ed25519", version = "=3.0.0", default-features = false }
+ed25519-dalek-3_0_0 = { package = "ed25519-dalek", version = "=3.0.0", default-features = false, features = ["fast", "zeroize"] }
+hex-0_4_3 = { package = "hex", version = "=0.4.3", default-features = true, features = ["alloc", "std"] }
+hkdf-0_13_0 = { package = "hkdf", version = "=0.13.0", default-features = false }
+hmac-0_13_0 = { package = "hmac", version = "=0.13.0", default-features = false, features = ["zeroize"] }
+hybrid-array-0_4_15 = { package = "hybrid-array", version = "=0.4.15", default-features = false }
+inout-0_2_2 = { package = "inout", version = "=0.2.2", default-features = false }
+itoa-1_0_18 = { package = "itoa", version = "=1.0.18", default-features = false }
+memchr-2_8_3 = { package = "memchr", version = "=2.8.3", default-features = false, features = ["alloc", "std"] }
+num-conv-0_2_2 = { package = "num-conv", version = "=0.2.2", default-features = false }
+percent-encoding-2_3_2 = { package = "percent-encoding", version = "=2.3.2", default-features = true, features = ["alloc", "std"] }
+poly1305-0_9_1 = { package = "poly1305", version = "=0.9.1", default-features = false }
+powerfmt-0_2_1 = { package = "powerfmt", version = "=0.2.1", default-features = false }
+rand_core-0_10_1 = { package = "rand_core", version = "=0.10.1", default-features = false }
+roxmltree-0_21_3 = { package = "roxmltree", version = "=0.21.3", default-features = true, features = ["positions", "std"] }
+serde-1_0_230 = { package = "serde", version = "=1.0.230", default-features = true, features = ["derive", "serde_derive", "std"] }
+serde_core-1_0_230 = { package = "serde_core", version = "=1.0.230", default-features = false, features = ["result", "std"] }
+serde_json-1_0_157 = { package = "serde_json", version = "=1.0.157", default-features = true, features = ["std"] }
+sha2-0_11_0 = { package = "sha2", version = "=0.11.0", default-features = false, features = ["zeroize"] }
+signature-3_0_0 = { package = "signature", version = "=3.0.0", default-features = false }
+subtle-2_6_1 = { package = "subtle", version = "=2.6.1", default-features = true, features = ["const-generics", "i128", "std"] }
+thiserror-2_0_21 = { package = "thiserror", version = "=2.0.21", default-features = true, features = ["std"] }
+time-0_3_55 = { package = "time", version = "=0.3.55", default-features = false }
+time-core-0_1_9 = { package = "time-core", version = "=0.1.9", default-features = false }
+typenum-1_20_1 = { package = "typenum", version = "=1.20.1", default-features = false, features = ["const-generics"] }
+universal-hash-0_6_1 = { package = "universal-hash", version = "=0.6.1", default-features = false }
+uuid-1_27_0 = { package = "uuid", version = "=1.27.0", default-features = true, features = ["serde", "std"] }
+x25519-dalek-3_0_0 = { package = "x25519-dalek", version = "=3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
+zeroize-1_9_0 = { package = "zeroize", version = "=1.9.0", default-features = true, features = ["alloc", "serde"] }
+zmij-1_0_23 = { package = "zmij", version = "=1.0.23", default-features = false }
+
 [target.x86_64-pc-windows-msvc.dependencies]
 aead-0_6_1 = { package = "aead", version = "=0.6.1", default-features = false, features = ["alloc"] }
 aho-corasick-1_1_5 = { package = "aho-corasick", version = "=1.1.5", default-features = false, features = ["perf-literal", "std"] }

@@ -48,27 +48,29 @@ impl History {
 
     /// The access Set up storage recorded, once it applied. Its kind is the
     /// store's: an account holds the store, each member has an S3 key, or a
-    /// computer keeps the store (§10.3).
+    /// computer or a storage service keeps the store (§10.3).
     pub fn store_access(&self) -> Option<&MemberAccess> {
         self.storage.as_ref().map(|(_, access)| access)
     }
 
     /// Whether `member` administers the storage: on a store an account
     /// holds, the member whose account it is; on S3, and on a store that a
-    /// computer keeps, any admin (§14.2).
+    /// computer or a storage service keeps, any admin (§14.2).
     pub fn owns_storage(&self, member: MemberId) -> bool {
         match self.store_access() {
             Some(MemberAccess::ProviderAccount(_)) => self.holds_store(member),
-            Some(MemberAccess::S3AccessKey { .. } | MemberAccess::KeepingComputer { .. }) => {
-                self.state.active_admin(&member)
-            }
+            Some(
+                MemberAccess::S3AccessKey { .. }
+                | MemberAccess::KeepingComputer { .. }
+                | MemberAccess::StorageService,
+            ) => self.state.active_admin(&member),
             None => false,
         }
     }
 
     /// Whether `member` is active and reaches storage through the account
     /// Set up storage recorded, the account that holds the store (§20.9). No
-    /// account holds an S3 store, or a store that a computer keeps.
+    /// account holds an S3 store, or a store that a computer or a storage service keeps.
     pub fn holds_store(&self, member: MemberId) -> bool {
         let Some(created @ MemberAccess::ProviderAccount(_)) = self.store_access() else {
             return false;
@@ -120,10 +122,12 @@ impl History {
         let mut accounts = BTreeSet::new();
         // Coven shares nothing on S3: the person deletes a key in the
         // provider's console, and coven records nothing (§14.3). Nor does it
-        // share a store that a computer keeps.
+        // share a store that a computer or a storage service keeps.
         let members = self.recorded_access().filter_map(|(_, _, access)| match access {
             MemberAccess::ProviderAccount(account) => Some(account.as_str()),
-            MemberAccess::S3AccessKey { .. } | MemberAccess::KeepingComputer { .. } => None,
+            MemberAccess::S3AccessKey { .. }
+            | MemberAccess::KeepingComputer { .. }
+            | MemberAccess::StorageService => None,
         });
         let shares = self.invite_shares.values().map(|share| share.account.as_str());
         for account in members.chain(shares) {

@@ -15,6 +15,12 @@ that computer answers the other devices' requests, and it refuses a removed
 device at once. Its folder has the same ciphertext that a provider would have,
 and the devices check its slots as they check a provider's.
 
+Another kind has a server. The maker of an app can run a
+[storage service](/docs/storage#a-storage-service) that keeps stores for its
+households. The service refuses a removed device at once and limits how much each
+store stores and asks. The service gets no key, so it can't read a row, and the
+devices judge the slots themselves.
+
 This page is the ledger of what that costs. The [comparison](/docs/comparison)
 page places coven against other systems on what it *does*; this one is what it
 gives up to do it.
@@ -48,7 +54,8 @@ moment, so several controls a server-backed system offers don't exist:
 - **No instant cut-off.** A removal applies on every device as soon as each
   reads it, but taking back storage access is provider work, except on a
   computer that keeps the store, which refuses his devices once it has read the
-  removal. On Dropbox,
+  removal, and at a storage service, which refuses them from the removal's slot
+  on. On Dropbox,
   OneDrive and iCloud coven unshares only from the account that holds the
   store, so if its owner is offline, the unsharing waits for them. On S3, the person
   deletes the member's access key in the provider's console
@@ -62,7 +69,8 @@ moment, so several controls a server-backed system offers don't exist:
   read is a download of ciphertext from the provider; coven keeps no record of
   who fetched what.
 - **No rate limiting.** Nothing in coven throttles how fast a member reads or
-  writes. The only limits are the provider's own, which coven honours.
+  writes. The only limits are the provider's own, which coven honours. A storage
+  service limits each store.
 - **No forced deletion.** A delete propagates to every device, but nothing can
   make another member's device forget what it already had.
 
@@ -117,11 +125,12 @@ can recover it for you.
 ## The storage provider is the shared dependency
 
 Removing the server doesn't remove every dependency; it concentrates one. There
-is no coven service to go down, but availability now rides on the
+is no service of coven's to go down, but availability now rides on the
 [storage provider](/docs/storage). If the provider is unreachable, the account
 is suspended, or its credentials are revoked, no device can sync until that is
-fixed. A computer that keeps the store has to be on, awake, and serving it. Whoever controls the storage can delete it, and coven can't rebuild a
-store from nothing.
+fixed. A computer that keeps the store has to be on, awake, and serving it, and
+someone has to run a storage service. Whoever controls the storage can delete it,
+and coven can't rebuild a store from nothing.
 
 ## What the absence of a server buys
 
@@ -130,7 +139,8 @@ coven its properties:
 
 - **Nothing to run or operate.** No backend to deploy, scale, patch or pay for;
   a store needs only storage the household already has. A household that would
-  rather use a computer of its own leaves the app running there.
+  rather use a computer of its own leaves the app running there. Running a
+  storage service is a choice of the app's maker.
 - **The provider never sees contents.** Every object is
   [encrypted before it leaves the device](/docs/encryption); the provider holds
   ciphertext, sizes and timing.

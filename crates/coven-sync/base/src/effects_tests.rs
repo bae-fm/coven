@@ -40,8 +40,8 @@ fn repeating_an_active_member_requires_the_exact_binding() {
             MemberAccess::ProviderAccount(_) => {
                 MemberAccess::ProviderAccount("ben@example.com".into())
             }
-            MemberAccess::KeepingComputer { .. } => {
-                unreachable!("no invite admits a member to a store that a computer keeps")
+            MemberAccess::KeepingComputer { .. } | MemberAccess::StorageService => {
+                unreachable!("these cases admit by an account or a key")
             }
         };
         for change in [

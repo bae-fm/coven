@@ -128,8 +128,13 @@ impl<P: ProviderOps + ?Sized> StorageConnection<P> {
         crate::cooldown::cooling(self.cooldown.as_ref())
     }
 
-    fn publication(&self, path: &ObjectPath) -> Result<PublicationRequest, StorageError> {
-        let request = PublicationRequest::new(self.publications.clone(), path.clone());
+    fn publication(
+        &self,
+        path: &ObjectPath,
+        note: &ObjectNote,
+    ) -> Result<PublicationRequest, StorageError> {
+        let request =
+            PublicationRequest::new(self.publications.clone(), path.clone(), note.clone());
         request.check()?;
         Ok(request)
     }
@@ -145,19 +150,21 @@ impl<P: ProviderOps + ?Sized> StorageConnection<P> {
         if session.is_complete() {
             return Ok(None);
         }
-        self.publication(session.path()).map(Some)
+        self.publication(session.path(), session.note()).map(Some)
     }
 
     /// An account change: grants and revocations wait out a provider's
     /// cooldown and are counted, except where the answer makes no request:
-    /// S3's are console instructions, and a store that a computer keeps
-    /// refuses.
+    /// S3's are console instructions, and a store that a computer or a storage
+    /// service keeps refuses.
     async fn account_change<T>(
         &self,
         change: impl std::future::Future<Output = Result<T, StorageError>>,
     ) -> Result<T, StorageError> {
         match self.config().provider() {
-            CloudProvider::S3 | CloudProvider::OwnComputer => return change.await,
+            CloudProvider::S3 | CloudProvider::OwnComputer | CloudProvider::StorageService => {
+                return change.await
+            }
             CloudProvider::Dropbox | CloudProvider::OneDrive | CloudProvider::CloudKit => {}
         }
         self.cooling()?;
@@ -237,11 +244,12 @@ impl<P: ProviderOps + ?Sized> StorageConnection<P> {
         &self,
         path: &ObjectPath,
         bytes: &[u8],
+        note: &ObjectNote,
         sent: &ByteProgress,
     ) -> Result<Option<StoredObject>, StorageError> {
         self.cooling()?;
-        let publication = self.publication(path)?;
-        let created = crate::transfer::upload_bytes(self, path, bytes, sent, async {
+        let publication = self.publication(path, note)?;
+        let created = crate::transfer::upload_bytes(self, path, bytes, note, sent, async {
             let object = self
                 .send(
                     RequestKind::Create,
@@ -298,7 +306,7 @@ impl<P: ProviderOps + ?Sized> StorageConnection<P> {
         self.cooling()?;
         previous.check(&previous.path)?;
         crate::transfer::check_single_request(bytes.len() as u64, self.single_request_limit())?;
-        let publication = self.publication(&previous.path)?;
+        let publication = self.publication(&previous.path, &ObjectNote::Plain)?;
         let result = self
             .send(
                 RequestKind::Replace,
@@ -313,13 +321,14 @@ impl<P: ProviderOps + ?Sized> StorageConnection<P> {
         &self,
         path: &ObjectPath,
         total: u64,
+        note: &ObjectNote,
     ) -> Result<UploadSession, StorageError> {
         // The floor pointer is one small record replaced in one request: no
         // upload session targets it.
         if path.is_replaceable() || total == 0 {
             return Err(StorageFailure::InvalidPart.into());
         }
-        let publication = self.publication(path)?;
+        let publication = self.publication(path, note)?;
         self.send(
             RequestKind::Upload,
             0,
@@ -343,12 +352,15 @@ impl<P: ProviderOps + ?Sized> StorageConnection<P> {
                 session.check(&config)?;
                 part
             }
-            CloudProvider::Dropbox | CloudProvider::OneDrive | CloudProvider::OwnComputer => {
+            CloudProvider::Dropbox
+            | CloudProvider::OneDrive
+            | CloudProvider::OwnComputer
+            | CloudProvider::StorageService => {
                 session.check(&config)?;
                 session.next_part(bytes.len())?
             }
         };
-        let publication = self.publication(session.path())?;
+        let publication = self.publication(session.path(), session.note())?;
         Ok(PartPermit::admit(session, bytes, part, publication))
     }
     pub(crate) async fn send_permitted(
@@ -442,11 +454,12 @@ impl<P: ProviderOps + ?Sized> Storage for StorageConnection<P> {
         &self,
         path: &ObjectPath,
         bytes: &[u8],
+        note: &ObjectNote,
         sent: &ByteProgress,
     ) -> Result<Option<StoredObject>, StorageError> {
         let mut resent = false;
         loop {
-            let created = self.create_once(path, bytes, sent).await;
+            let created = self.create_once(path, bytes, note, sent).await;
             if let Err(error) = &created {
                 if resent && error.own_failure() == Some(StorageFailure::AlreadyExists) {
                     let stored = self.read_object(path, None).await?;
@@ -560,9 +573,9 @@ impl<P: ProviderOps + ?Sized> Storage for StorageConnection<P> {
             invitation.check(&self.config())?;
             self.send(RequestKind::Account, 0, self.provider.join(invitation)).await?;
             self.check_location_claim(store).await?;
-            // The computer that keeps a store shows a joining device no
-            // object besides its request before the admission lands.
-            if self.config().provider() != CloudProvider::OwnComputer {
+            // The computer or the service that keeps a store shows a joining
+            // device no object besides its request before the admission lands.
+            if !self.config().provider().judges_devices() {
                 self.status(&ObjectPath::floor(store)).await?;
             }
             Ok(())
@@ -579,13 +592,14 @@ impl<P: ProviderOps + ?Sized> Storage for StorageConnection<P> {
         .await;
         self.observed(result).await
     }
-    async fn begin_upload(
+    async fn begin_noted_upload(
         &self,
         path: &ObjectPath,
         total: u64,
+        note: &ObjectNote,
     ) -> Result<UploadSession, StorageError> {
         self.cooling()?;
-        self.observed(self.begin_upload_checked(path, total).await).await
+        self.observed(self.begin_upload_checked(path, total, note).await).await
     }
     async fn restart_upload(&self, expired: &UploadSession) -> Result<UploadSession, StorageError> {
         self.cooling()?;
@@ -597,7 +611,7 @@ impl<P: ProviderOps + ?Sized> Storage for StorageConnection<P> {
             if matches!(expired.state, crate::session::SessionState::S3Restart { .. }) {
                 self.abort_upload_checked(expired).await?;
             }
-            self.begin_upload_checked(expired.path(), expired.total_bytes()).await
+            self.begin_upload_checked(expired.path(), expired.total_bytes(), expired.note()).await
         }
         .await;
         self.observed(result).await
@@ -647,7 +661,7 @@ impl<P: ProviderOps + ?Sized> Storage for StorageConnection<P> {
         // admitted part is.
         session.part_end(offset, bytes.len())?;
         session.check(&self.config())?;
-        let publication = self.publication(session.path())?;
+        let publication = self.publication(session.path(), session.note())?;
         // The part's bytes are heard from where it starts in the object.
         let sent = sent.starting_at(offset);
         let result = self
@@ -666,6 +680,33 @@ impl<P: ProviderOps + ?Sized> Storage for StorageConnection<P> {
     async fn abort_upload(&self, session: &UploadSession) -> Result<(), StorageError> {
         self.cooling()?;
         self.observed(self.abort_upload_checked(session).await).await
+    }
+}
+
+/// What a storage service does for a store besides keeping its objects.
+impl<P: ProviderOps + ?Sized> StorageConnection<P> {
+    /// Have the service make the store that `permit` names. A store that this
+    /// device founded there is made.
+    pub async fn make_store(&self, permit: &str) -> Result<(), StorageError> {
+        self.asked(self.provider.make_store(permit)).await
+    }
+
+    /// Give the service a later permit for the store.
+    pub async fn present_permit(&self, permit: &str) -> Result<(), StorageError> {
+        self.asked(self.provider.present_permit(permit)).await
+    }
+
+    /// How much storage the store has at the service, and what is used of it.
+    pub async fn storage_amount(&self) -> Result<StorageAmount, StorageError> {
+        self.asked(self.provider.storage_amount()).await
+    }
+
+    async fn asked<T>(
+        &self,
+        request: impl std::future::Future<Output = Result<T, StorageError>>,
+    ) -> Result<T, StorageError> {
+        self.cooling()?;
+        self.observed(self.send(RequestKind::Account, 0, request).await).await
     }
 }
 

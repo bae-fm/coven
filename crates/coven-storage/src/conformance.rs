@@ -10,6 +10,8 @@ mod described;
 /// The caller supplies the capability at construction, like production composition.
 pub struct Conformance {
     storage: Arc<dyn Storage>,
+    /// What device 32 writes through.
+    other: Arc<dyn Storage>,
     store: StoreId,
 }
 /// The provider refused an occupied immutable path and left it unchanged.
@@ -20,7 +22,20 @@ fn occupied<T>(result: Result<T, StorageError>) -> bool {
 impl Conformance {
     /// The provider under test, with an unused store ID.
     pub fn new(storage: Arc<dyn Storage>, store: StoreId) -> Self {
-        Self { storage, store }
+        Self { other: storage.clone(), storage, store }
+    }
+    /// The suites over a provider that lets each device write its own folder
+    /// alone: the one under test is device 31's, and `other` is device 32's.
+    pub fn with_other_device(self, other: Arc<dyn Storage>) -> Self {
+        Self { other, ..self }
+    }
+    /// Delete the floor, where the provider lets a device do it: the keeper of a
+    /// store lets none.
+    async fn end_floor(&self, path: &ObjectPath) -> Result<(), StorageError> {
+        if self.storage.config().provider() == CloudProvider::StorageService {
+            return Ok(());
+        }
+        self.storage.delete(path).await
     }
     /// Two stores may publish the same device and number in one provider location.
     pub async fn shared_location(&self, other: StoreId) {
@@ -55,7 +70,7 @@ impl Conformance {
             return Err(StorageFailure::Protocol.with_source("absent exact status"));
         }
         let created = self.storage.create(&path, data).await?;
-        self.storage.create(&other, b"other").await?;
+        self.other.create(&other, b"other").await?;
         let first = self.storage.status(&path).await?.ok_or(StorageFailure::NotFound)?;
         if created.is_some_and(|created| created != first) {
             return Err(
@@ -123,7 +138,7 @@ impl Conformance {
         }
         self.storage.delete(&path).await?;
         self.storage.delete(&path).await?;
-        self.storage.delete(&other).await?;
+        self.other.delete(&other).await?;
         if self.storage.status(&path).await?.is_some() {
             return Err(StorageFailure::Protocol.with_source("deleted exact status"));
         }
@@ -169,7 +184,7 @@ impl Conformance {
                 return Err(StorageFailure::Protocol
                     .with_source("replaced object metadata differs from listing"));
             }
-            self.storage.delete(&path).await?;
+            self.end_floor(&path).await?;
         }
         self.storage.create(&path, &[]).await?;
         if !occupied(self.storage.create(&path, &[]).await) {
@@ -252,7 +267,7 @@ impl Conformance {
         let first = ObjectPath::file(self.store, DeviceId(31), ObjectId(uuid::Uuid::from_u128(1)));
         let second = ObjectPath::file(self.store, DeviceId(32), ObjectId(uuid::Uuid::from_u128(1)));
         storage.create(&first, b"first").await.unwrap();
-        storage.create(&second, b"second").await.unwrap();
+        self.other.create(&second, b"second").await.unwrap();
         let expected = storage.list(&ObjectPrefix::files(self.store)).await.unwrap();
         assert_eq!(
             expected
@@ -261,11 +276,13 @@ impl Conformance {
                 .collect::<Vec<_>>(),
             [(&first, 5, stored_at), (&second, 6, stored_at)]
         );
+        let all = storage.list(&ObjectPrefix::all(self.store)).await.unwrap();
+        assert!(expected.iter().all(|object| all.contains(object)));
         advance.await;
         assert!(occupied(storage.create(&first, b"first").await));
-        assert_eq!(storage.list(&ObjectPrefix::all(self.store)).await.unwrap(), expected);
+        assert_eq!(storage.list(&ObjectPrefix::all(self.store)).await.unwrap(), all);
         storage.delete(&first).await.unwrap();
-        storage.delete(&second).await.unwrap();
+        self.other.delete(&second).await.unwrap();
     }
 
     /// Restart an expired recording at its original destination with no progress.
@@ -397,7 +414,7 @@ impl Conformance {
         let storage = &self.storage;
         let path = ObjectPath::floor(self.store);
         for seeded in [false, true] {
-            if seeded {
+            if seeded && storage.status(&path).await.unwrap().is_none() {
                 storage.create(&path, b"previous").await.unwrap();
             }
             let previous = storage.status(&path).await.unwrap();
@@ -430,7 +447,7 @@ impl Conformance {
             }
             storage.replace(&current, b"last").await.unwrap();
             assert_eq!(storage.read(&path).await.unwrap(), b"last");
-            storage.delete(&path).await.unwrap();
+            self.end_floor(&path).await.unwrap();
         }
     }
 }

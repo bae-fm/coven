@@ -43,6 +43,7 @@ async fn settlements_match_lean(cases: &[Settlement]) {
         let claim = db
             .begin_claim(ClaimWork::Writes(0), move |_| {
                 Ok::<_, coven_database_base::DbError>(ClaimAttempt {
+                    membership: None,
                     path,
                     bytes: Cursor::new(saved),
                 })
@@ -229,6 +230,7 @@ async fn a_lost_reply_settles_from_a_pinned_last_claim(
         let claim = database
             .begin_claim(ClaimWork::Writes(0), move |_| {
                 Ok::<_, coven_database_base::DbError>(ClaimAttempt {
+                    membership: None,
                     path,
                     bytes: Cursor::new(saved),
                 })

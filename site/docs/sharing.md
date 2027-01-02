@@ -283,7 +283,7 @@ OneDrive editor can share further is unverified. Coven doesn't let admins grant
 or revoke, even where the provider would (bae-fm/coven#238). On S3 coven shares
 nothing: `InviteAccess::S3AccessKey` hands over a key made by hand in the
 provider's console ([below](#s3-access-keys)). On a store that a computer keeps
-it shares nothing either: with `InviteAccess::KeepingComputer` the computer lets
+it shares nothing either: with `InviteAccess::Keeper` the computer lets
 Dan's phone send its request by the invite, and lets it in once history has Dan.
 
 Each `Invite` in the list also has what a row for it shows: whom it admits

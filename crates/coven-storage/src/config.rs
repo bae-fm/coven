@@ -16,6 +16,9 @@ pub enum CloudProvider {
     /// A computer of the person who set up the store, which keeps the
     /// storage in a folder on its disk.
     OwnComputer,
+    /// A storage service: a program that someone runs for many stores and that
+    /// can read none of them (§20.11).
+    StorageService,
 }
 
 // `coven_sync_status.provider` holds a provider by its name (api.md E4).
@@ -25,21 +28,29 @@ coven_foundation::column_names!(CloudProvider, "provider", {
     OneDrive => "OneDrive",
     CloudKit => "CloudKit",
     OwnComputer => "OwnComputer",
+    StorageService => "StorageService",
 });
 
 impl CloudProvider {
     /// Instructions for cutting off a removed device's provider access (§14.2).
     /// This depends on the provider kind, not on a connected account or request.
     /// None on S3: the member's other devices share the key, which stays theirs.
-    /// None on a person's own computer: no provider gave a device access to it.
+    /// None on a person's own computer and at a storage service: no provider
+    /// gave a device access to them.
     pub fn sign_out(self) -> Option<crate::ProviderSignOut> {
         match self {
-            Self::S3 | Self::OwnComputer => None,
+            Self::S3 | Self::OwnComputer | Self::StorageService => None,
             Self::CloudKit => Some(crate::ProviderSignOut::RemoveFromAppleAccount),
             Self::Dropbox | Self::OneDrive => {
                 Some(crate::ProviderSignOut::RemoveAppAccess { provider: self })
             }
         }
+    }
+
+    /// Whether a keeper of the store, a computer or a storage service, judges
+    /// each device by the statement that its member signed (§14.2).
+    pub fn judges_devices(self) -> bool {
+        matches!(self, Self::OwnComputer | Self::StorageService)
     }
 
     /// Whether a person signs in to it in a browser (OAuth): Dropbox and
@@ -113,6 +124,11 @@ pub enum StorageConfig {
         /// computer first served the store. Never authorizes.
         addresses: Option<crate::AddressList>,
     },
+    /// A storage service, which keeps the store under its id.
+    StorageService {
+        /// Where the service answers.
+        address: crate::ServiceAddress,
+    },
 }
 
 /// The longest name of a computer, in bytes.
@@ -168,6 +184,21 @@ impl FolderLabel {
 }
 
 impl StorageConfig {
+    /// The computer or the storage service that keeps the store here and judges
+    /// each device that connects (§14.2).
+    pub fn keeper(&self) -> Option<coven_crypto::Keeper<'_>> {
+        match self {
+            Self::OwnComputer { key, .. } => Some(coven_crypto::Keeper::Computer(key)),
+            Self::StorageService { address } => {
+                Some(coven_crypto::Keeper::Service(address.as_str()))
+            }
+            Self::S3 { .. }
+            | Self::Dropbox { .. }
+            | Self::OneDrive { .. }
+            | Self::CloudKit { .. } => None,
+        }
+    }
+
     /// The location of a store that the computer with `key` keeps, before
     /// that computer has an address list to tell.
     pub fn kept_by(key: coven_crypto::ComputerKey) -> Self {
@@ -213,9 +244,9 @@ impl StorageConfig {
             // name change while it keeps the store.
             (Self::OwnComputer { key: a, .. }, Self::OwnComputer { key: b, .. }) => a == b,
             // These providers carry no account label.
-            (Self::S3 { .. }, Self::S3 { .. }) | (Self::CloudKit { .. }, Self::CloudKit { .. }) => {
-                self == other
-            }
+            (Self::S3 { .. }, Self::S3 { .. })
+            | (Self::CloudKit { .. }, Self::CloudKit { .. })
+            | (Self::StorageService { .. }, Self::StorageService { .. }) => self == other,
             _ => false,
         }
     }
@@ -235,8 +266,9 @@ impl StorageConfig {
     /// Whether every member reaches the whole location, so it holds one
     /// store, which the location marker at its root names (§20.3): a
     /// Dropbox shared folder, a OneDrive folder, or an S3 bucket. Nobody else
-    /// reaches the Dropbox App folder, a CloudKit store's zone is its own, and
-    /// a kept store's folder is inside that store's directory.
+    /// reaches the Dropbox App folder, a CloudKit store's zone is its own, a
+    /// kept store's folder is inside that store's directory, and a storage
+    /// service keeps each store apart.
     pub fn holds_one_store(&self) -> bool {
         match self {
             Self::S3 { .. } | Self::OneDrive { .. } => true,
@@ -244,7 +276,7 @@ impl StorageConfig {
                 crate::DropboxLocation::SharedFolder { .. } => true,
                 crate::DropboxLocation::AppFolder => false,
             },
-            Self::CloudKit { .. } | Self::OwnComputer { .. } => false,
+            Self::CloudKit { .. } | Self::OwnComputer { .. } | Self::StorageService { .. } => false,
         }
     }
 
@@ -253,7 +285,10 @@ impl StorageConfig {
         match self {
             Self::Dropbox { location, .. } => Some(crate::OAuthAccess::Dropbox(location.access())),
             Self::OneDrive { .. } => Some(crate::OAuthAccess::OneDrive),
-            Self::S3 { .. } | Self::CloudKit { .. } | Self::OwnComputer { .. } => None,
+            Self::S3 { .. }
+            | Self::CloudKit { .. }
+            | Self::OwnComputer { .. }
+            | Self::StorageService { .. } => None,
         }
     }
     /// The provider of this location.
@@ -264,6 +299,7 @@ impl StorageConfig {
             Self::OneDrive { .. } => CloudProvider::OneDrive,
             Self::CloudKit { .. } => CloudProvider::CloudKit,
             Self::OwnComputer { .. } => CloudProvider::OwnComputer,
+            Self::StorageService { .. } => CloudProvider::StorageService,
         }
     }
 
@@ -310,8 +346,8 @@ impl StorageConfig {
                 vec![drive_id, folder_id]
             }
             Self::CloudKit { container, owner, zone } => vec![container, owner, zone],
-            // The types of the key and the address list refuse malformed ones.
-            Self::OwnComputer { .. } => vec![],
+            // The types of the key and the addresses refuse malformed ones.
+            Self::OwnComputer { .. } | Self::StorageService { .. } => vec![],
         };
         if fields.iter().any(|value| value.trim().is_empty() || value.chars().any(char::is_control))
         {
@@ -329,6 +365,7 @@ const DROPBOX: u8 = 1;
 const ONEDRIVE: u8 = 2;
 const CLOUDKIT: u8 = 3;
 const OWN_COMPUTER: u8 = 4;
+const STORAGE_SERVICE: u8 = 5;
 
 impl StorageConfig {
     /// Pack this location's fields into a code's storage part.
@@ -369,6 +406,10 @@ impl StorageConfig {
                 out.u8(OWN_COMPUTER)?;
                 out.bytes(key.as_bytes())?;
                 out.option(addresses.as_ref(), |out, list| list.pack(out))
+            }
+            Self::StorageService { address } => {
+                out.u8(STORAGE_SERVICE)?;
+                out.text(address.as_str())
             }
         }
     }
@@ -415,6 +456,10 @@ impl StorageConfig {
                 key: coven_crypto::ComputerKey::from_bytes(input.bytes()?)
                     .map_err(|error| crate::StorageFailure::Encoding.with_source(error))?,
                 addresses: input.option(crate::AddressList::unpack)?,
+            },
+            STORAGE_SERVICE => Self::StorageService {
+                address: crate::ServiceAddress::new(&input.text("storage service")?)
+                    .map_err(|error| crate::StorageFailure::Encoding.with_source(error))?,
             },
             tag => return Err(FieldError::UnknownTag { field: "provider", tag }.into()),
         };

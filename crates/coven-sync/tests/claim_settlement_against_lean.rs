@@ -60,7 +60,11 @@ async fn compare(prior: usize, current: usize, offset: u64) -> LeanCase {
     ana.database()
         .begin_claim(ClaimWork::Writes(0), move |n| {
             assert_eq!(n, number);
-            Ok::<_, SyncError>(ClaimAttempt { path: attempted, bytes: Cursor::new(journal) })
+            Ok::<_, SyncError>(ClaimAttempt {
+                membership: None,
+                path: attempted,
+                bytes: Cursor::new(journal),
+            })
         })
         .await
         .unwrap();

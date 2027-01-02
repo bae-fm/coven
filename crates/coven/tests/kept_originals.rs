@@ -18,11 +18,19 @@ use photo_rows::{photo, stored};
 
 #[path = "support/kept_computer.rs"]
 mod kept_computer;
-use kept_computer::{builder, read_from_storage, Computer};
+use kept_computer::Computer;
+
+#[path = "support/photo_storage.rs"]
+mod photo_storage;
+use photo_storage::{builder, read_from_storage};
+
+#[path = "support/elsewhere.rs"]
+mod elsewhere;
+use elsewhere::Elsewhere;
 
 #[path = "support/served_computer.rs"]
 mod served_computer;
-use served_computer::{serving, Elsewhere, Route};
+use served_computer::{serving, Route};
 
 /// Bytes that differ from chunk to chunk, of a few chunks and a part of one.
 fn music() -> Vec<u8> {

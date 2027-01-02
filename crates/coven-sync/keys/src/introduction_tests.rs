@@ -2,7 +2,7 @@ use super::*;
 use crate::test_support::{KeysDevice, KeysGroup};
 use coven_crypto::{custody::Keychain, AccessKeys, ComputerKeys, MemberKeys, SecretBytes};
 use coven_database::{DeviceStop, Removal, ToldStop};
-use coven_storage::{ComputerStopKind, RestoreStorage};
+use coven_storage::{KeeperStopKind, RestoreStorage};
 use coven_sync_base::SequenceStatus;
 use std::num::NonZeroU64;
 
@@ -65,9 +65,9 @@ impl Installation {
     }
 
     /// The computer answers `kind`, decided by slot 7.
-    async fn stopped(&self, kind: ComputerStopKind) {
+    async fn stopped(&self, kind: KeeperStopKind) {
         let slot = NonZeroU64::new(7).unwrap();
-        self.introduction.stopped(ComputerStop { kind, slot }).await.unwrap();
+        self.introduction.stopped(KeeperStop { kind, slot }).await.unwrap();
     }
 
     async fn recorded(&self) -> Option<ToldStop> {
@@ -85,7 +85,9 @@ async fn a_device_shows_both_pairs_of_an_open_replacement() {
     let next = MemberKeys::generate().unwrap();
     installation.device.member.persist(&identity.with_candidate(next.clone())).unwrap();
     let access = AccessKeys::generate().unwrap().public();
-    let shown = installation.introduction.statements(&access).await.unwrap();
+    let computer = installation.computer.public();
+    let keeper = coven_crypto::Keeper::Computer(&computer);
+    let shown = installation.introduction.statements(keeper, &access).await.unwrap();
     let pairs: Vec<_> = shown.iter().map(|statement| statement.signing).collect();
     assert_eq!(pairs, [identity.keys().public_keys().signing, next.public_keys().signing]);
     let store = installation.device.directory.id();
@@ -103,7 +105,7 @@ async fn a_device_shows_both_pairs_of_an_open_replacement() {
 #[tokio::test]
 async fn a_removed_device_records_what_it_was_told() {
     let installation = Installation::new().await;
-    installation.stopped(ComputerStopKind::DeviceRemoved).await;
+    installation.stopped(KeeperStopKind::DeviceRemoved).await;
     let told = installation.recorded().await.unwrap();
     assert_eq!(told.stop, DeviceStop::Removed(Removal::Device));
     assert_eq!(told.slot.get(), 7);
@@ -116,7 +118,7 @@ async fn a_removed_device_records_what_it_was_told() {
 #[tokio::test]
 async fn a_removed_member_leaves_no_restore_code() {
     let installation = Installation::new().await;
-    installation.stopped(ComputerStopKind::MemberRemoved).await;
+    installation.stopped(KeeperStopKind::MemberRemoved).await;
     let told = installation.recorded().await.unwrap();
     assert_eq!(told.stop, DeviceStop::Removed(Removal::Member));
     assert!(installation.person.restore_code().unwrap().is_none());

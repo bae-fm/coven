@@ -1,10 +1,11 @@
-//! What this installation says of itself to the computer that keeps its store,
-//! and where it keeps what that computer answers (§12.4, §14.1, §20.2).
+//! What this installation says of itself to the computer or the storage service
+//! that keeps its store, and where it keeps what that one answers (§12.4, §14.1,
+//! §20.2, §20.11).
 
 use crate::keys_facet::restore_codes::record_labels;
 use coven_crypto::{
     custody::{KeySession, PersonEntries},
-    AccessKey, AccessStatement, CodeStatement, MemberIdentity,
+    AccessKey, AccessStatement, CodeStatement, Keeper, MemberIdentity,
 };
 use coven_database::StoreDatabase;
 use coven_foundation::{
@@ -13,13 +14,13 @@ use coven_foundation::{
     task::{report_carried, CarriesBug},
 };
 use coven_storage::{
-    AddressList, ComputerStop, Introduction, StorageConfig, StorageError, StorageFailure,
+    AddressList, Introduction, KeeperStop, StorageConfig, StorageError, StorageFailure,
 };
 use coven_sync_base::{SequenceState, SyncError};
 use std::sync::Arc;
 
 /// The introduction of an open store's installation, which records what the
-/// computer answers.
+/// store's keeper answers.
 pub struct StoreIntroduction {
     directory: StoreDir,
     database: StoreDatabase,
@@ -54,7 +55,7 @@ impl StoreIntroduction {
 }
 
 /// A failure of this installation's own database or custody, met while it
-/// speaks to the computer.
+/// speaks to the store's keeper.
 fn unsaid(error: SyncError) -> StorageError {
     match error.bug().cloned() {
         Some(bug) => bug.into(),
@@ -62,22 +63,17 @@ fn unsaid(error: SyncError) -> StorageError {
     }
 }
 
-/// The statements by which `identity`'s `device` asks the computer that
-/// `location` names for `store`: its current pair's, then that of a pair whose
+/// The statements by which `identity`'s `device` asks `keeper` for `store`: its current pair's, then that of a pair whose
 /// replacement of the current one has no known end (§12.3).
 fn statements(
     identity: &KeySession<MemberIdentity>,
     store: StoreId,
     device: DeviceId,
-    location: &StorageConfig,
+    keeper: Keeper<'_>,
     access: &AccessKey,
 ) -> Result<Vec<AccessStatement>, StorageError> {
-    let StorageConfig::OwnComputer { key, .. } = location else {
-        return Err(StorageFailure::InvalidConfiguration
-            .with_source("no computer keeps the store at its recorded location"));
-    };
     let identity = held(identity)?;
-    let sign = |keys| AccessStatement::sign(identity.member(), keys, store, key, device, access);
+    let sign = |keys| AccessStatement::sign(identity.member(), keys, store, keeper, device, access);
     Ok(std::iter::once(identity.keys()).chain(identity.candidate()).map(sign).collect())
 }
 
@@ -93,8 +89,12 @@ impl Introduction for StoreIntroduction {
         self.directory.id()
     }
 
-    async fn statements(&self, access: &AccessKey) -> Result<Vec<AccessStatement>, StorageError> {
-        statements(&self.identity, self.store(), self.device, &self.recorded()?, access)
+    async fn statements(
+        &self,
+        keeper: Keeper<'_>,
+        access: &AccessKey,
+    ) -> Result<Vec<AccessStatement>, StorageError> {
+        statements(&self.identity, self.store(), self.device, keeper, access)
     }
 
     fn code(&self) -> Option<CodeStatement> {
@@ -104,7 +104,7 @@ impl Introduction for StoreIntroduction {
     /// End this installation as a slot that stops it does. A person who left
     /// the store leaves no restore code behind, and it goes first: a crash
     /// between the two leaves the device to hear the same answer again.
-    async fn stopped(&self, stop: ComputerStop) -> Result<(), StorageError> {
+    async fn stopped(&self, stop: KeeperStop) -> Result<(), StorageError> {
         let told = coven_sync_base::told_stop(stop);
         let member = held(&self.identity)?.member();
         if told.stop == coven_database::DeviceStop::Removed(coven_database::Removal::Member) {
@@ -112,7 +112,7 @@ impl Introduction for StoreIntroduction {
         }
         self.database.end_for_told(told).await.map_err(|error| unsaid(error.into()))?;
         let stopped = self.state.stop_told(told, member);
-        tracing::info!("the computer that keeps the store says: {stopped}");
+        tracing::info!("the store's keeper says: {stopped}");
         Ok(())
     }
 
@@ -146,7 +146,7 @@ impl Introduction for StoreIntroduction {
 
 /// The introduction of a connection for this session alone: one that joins,
 /// pairs, restores or resets, before its store is published, or one of a handle
-/// that only reads. The call that connects ends with a stop that the computer
+/// that only reads. The call that connects ends with a stop that the store's keeper
 /// answers, and a published store records the address list that its connection
 /// knows. A join can wait for days and go on in a later call, so it alone records
 /// each list as it hears it ([`Self::recording_in`]).
@@ -156,10 +156,11 @@ pub struct SessionIntroduction {
     store: StoreId,
     /// The device that connects.
     device: DeviceId,
-    /// The location that names the computer.
+    /// The location that names the store's keeper.
     location: StorageConfig,
     /// The member's identity. A pairing has none before its handover, and a
-    /// read-only open gives none unless another computer keeps the store.
+    /// read-only open gives none unless another computer or a storage service
+    /// keeps the store.
     identity: Option<Arc<KeySession<MemberIdentity>>>,
     /// The statement of the code that the device joins or pairs by.
     code: Option<CodeStatement>,
@@ -189,10 +190,10 @@ pub fn with_heard_addresses(
 }
 
 impl SessionIntroduction {
-    /// The introduction of `device` of `store` to the computer that `location`
-    /// names, as the member of `identity`. A pairing has none before its
-    /// handover, and a read-only open gives none unless another computer keeps
-    /// the store.
+    /// The introduction of `device` of `store` to the computer or the storage
+    /// service that `location` names, as the member of `identity`. A pairing has
+    /// none before its handover, and a read-only open gives none unless another
+    /// computer or a storage service keeps the store.
     pub fn new(
         store: StoreId,
         device: DeviceId,
@@ -228,9 +229,13 @@ impl Introduction for SessionIntroduction {
         self.store
     }
 
-    async fn statements(&self, access: &AccessKey) -> Result<Vec<AccessStatement>, StorageError> {
+    async fn statements(
+        &self,
+        keeper: Keeper<'_>,
+        access: &AccessKey,
+    ) -> Result<Vec<AccessStatement>, StorageError> {
         match &self.identity {
-            Some(identity) => statements(identity, self.store, self.device, &self.location, access),
+            Some(identity) => statements(identity, self.store, self.device, keeper, access),
             None => Ok(Vec::new()),
         }
     }
@@ -239,7 +244,7 @@ impl Introduction for SessionIntroduction {
         self.code.clone()
     }
 
-    async fn stopped(&self, _stop: ComputerStop) -> Result<(), StorageError> {
+    async fn stopped(&self, _stop: KeeperStop) -> Result<(), StorageError> {
         Ok(())
     }
 

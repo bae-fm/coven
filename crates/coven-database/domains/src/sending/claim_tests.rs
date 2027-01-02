@@ -17,7 +17,11 @@ fn a_damaged_claim_fails_the_read(broken: JournalDamage) {
     let mut hasher = coven_crypto::ObjectHasher::new();
     hasher.update(b"slot");
     let prepared = PreparedClaim {
-        attempt: ClaimAttempt { path, bytes: std::io::Cursor::new(b"slot".to_vec()) },
+        attempt: ClaimAttempt {
+            path,
+            membership: None,
+            bytes: std::io::Cursor::new(b"slot".to_vec()),
+        },
         digest: hasher.finish(),
         size: 4,
     };

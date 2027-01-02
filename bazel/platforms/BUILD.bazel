@@ -1,3 +1,5 @@
+load("@rules_cc//cc/private/toolchain:empty_cc_toolchain_config.bzl", "cc_toolchain_config")
+load("@rules_cc//cc/toolchains:cc_toolchain.bzl", "cc_toolchain")
 load("//bazel:check_srcs.bzl", "check_srcs")
 
 package(default_visibility = ["//visibility:public"])
@@ -45,4 +47,44 @@ platform(
         "@platforms//os:android",
         "@platforms//cpu:aarch64",
     ],
+)
+
+# What a storage service runs its rules on (//bazel:wasm.bzl).
+platform(
+    name = "wasm32",
+    constraint_values = [
+        "@platforms//os:none",
+        "@platforms//cpu:wasm32",
+    ],
+)
+
+# rules_rust wants a C toolchain to plan a link. Rust links WebAssembly with a
+# linker of its own, and no C compiler compiles any of it, so this one has no
+# tools.
+filegroup(name = "empty")
+
+cc_toolchain_config(name = "no_tools_config")
+
+cc_toolchain(
+    name = "no_tools",
+    all_files = ":empty",
+    ar_files = ":empty",
+    as_files = ":empty",
+    compiler_files = ":empty",
+    dwp_files = ":empty",
+    linker_files = ":empty",
+    objcopy_files = ":empty",
+    strip_files = ":empty",
+    toolchain_config = ":no_tools_config",
+    toolchain_identifier = "no_tools",
+)
+
+toolchain(
+    name = "wasm32_cc",
+    target_compatible_with = [
+        "@platforms//os:none",
+        "@platforms//cpu:wasm32",
+    ],
+    toolchain = ":no_tools",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
 )

@@ -1,13 +1,13 @@
 //! One device's connection: who it is, and each exchange.
 
 use super::{Holder, Places, Served};
-use crate::computer::access::ObjectChange;
 use crate::computer::dialer::ByteStream;
 use crate::computer::link::{frames, BrokenProtocol, Frame, Incoming, Outgoing};
 use crate::computer::wire::{Failed, Greeting, Hello, Refusal, Reply, Request, Upload, DATA_LIMIT};
 use crate::computer::AddressList;
 use crate::left_upload::Left;
 use crate::session::OWN_COMPUTER_PART_SIZE;
+use crate::ObjectChange;
 use crate::*;
 use caller::{Caller, CallerStanding, WhileInside};
 use serde::Serialize;
@@ -279,7 +279,7 @@ impl<S: ByteStream> Connection<S> {
     fn publication(&self, path: &ObjectPath, change: ObjectChange) -> PublicationRequest {
         let gate =
             WhileInside { access: self.served.access.clone(), caller: self.caller.clone(), change };
-        PublicationRequest::new(Arc::new(gate), path.clone())
+        PublicationRequest::new(Arc::new(gate), path.clone(), ObjectNote::Plain)
     }
 
     /// The session that a device's request names, in that device's folder.

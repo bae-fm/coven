@@ -28,7 +28,9 @@ commits on the device at once. A later sync pass encrypts it, signs it and
 publishes it as the next numbered *slot* of the store's sequence in storage.
 Every other device reads the slots in the same order, checks each signature,
 and merges the writes into its own database. Storage never has to understand
-the data, which is what lets it be storage the user already has.
+the data, which is what lets it be storage the user already has. An app's maker
+can also run a [storage service](/docs/storage#a-storage-service) for households
+that have none. The service gets encrypted objects and no key.
 
 <div style="margin: 1.5rem 0; padding: 24px 28px; background: var(--vp-code-block-bg); border-radius: 8px;">
 <svg viewBox="11 18 666 232" width="100%" role="img" aria-label="On your device, your app's write is captured, signed, and encrypted by coven, then published to storage you own. On another member's device, coven reads it, verifies, decrypts, and merges it into their app." style="font-family: var(--vp-font-family-mono); overflow: visible;">

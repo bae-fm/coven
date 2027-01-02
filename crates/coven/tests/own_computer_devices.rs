@@ -4,7 +4,6 @@
 #![cfg(feature = "test-utils")]
 use coven::*;
 use coven_builder::test_support::*;
-use std::time::Duration;
 
 #[path = "support/photo_rows.rs"]
 mod photo_rows;
@@ -12,19 +11,25 @@ use photo_rows::{photo, stored};
 
 #[path = "support/kept_computer.rs"]
 mod kept_computer;
-use kept_computer::read_from_storage;
+
+#[path = "support/photo_storage.rs"]
+mod photo_storage;
+use photo_storage::read_from_storage;
+
+#[path = "support/elsewhere.rs"]
+mod elsewhere;
+use elsewhere::{installation, Elsewhere};
+
+#[path = "support/ways_in.rs"]
+mod ways_in;
+use ways_in::{assert_syncs_both_ways, hears_why_it_is_cut_off, invites_ben, member, says, CutOff};
 
 #[path = "support/served_computer.rs"]
 mod served_computer;
-use served_computer::{installation, options, serving, Elsewhere, Route};
+use served_computer::{options, serving, Route};
 
 #[path = "own_computer_devices/reaching.rs"]
 mod reaching;
-
-/// An invite for Ben from Ana's Mac.
-async fn invites_ben(mac: &CovenHandle) -> Invite {
-    invite(mac, MemberRole::Member, InviteAccess::KeepingComputer, InviteLifetime::SevenDays).await
-}
 
 /// Ben asks to join with `made`, and closes the app once his request waits
 /// for its answer.
@@ -76,109 +81,10 @@ impl Elsewhere {
         Self::joined_with(mac, |app| route.builder(app)).await
     }
 
-    /// The same, where `builder` opens the store.
-    async fn joined_with(mac: &CovenHandle, builder: impl Fn(&Coven) -> CovenBuilder) -> Self {
-        Self::joined_after(mac, builder, async |_, _| {}).await
-    }
-
-    /// The same, where Ana's Mac approves the join once `first` ran.
-    async fn joined_after(
-        mac: &CovenHandle,
-        builder: impl Fn(&Coven) -> CovenBuilder,
-        first: impl AsyncFnOnce(&Coven, &JoinControl),
-    ) -> Self {
-        let made = invites_ben(mac).await;
-        let (app, root) = installation();
-        let control = JoinControl::new();
-        let (waiting, mut waits) = tokio::sync::watch::channel(false);
-        let joining = join_with_invite(
-            builder(&app),
-            made.shown_code(),
-            Some("Ben".into()),
-            CIRCLE,
-            "Ben’s phone",
-            |status| {
-                if matches!(status, BootstrapStatus::WaitingForApproval { .. }) {
-                    waiting.send_replace(true);
-                }
-            },
-            &control,
-        );
-        let (joined, _often) = join_with_response(joining, async {
-            waits.wait_for(|waiting| *waiting).await.unwrap();
-            first(&app, &control).await;
-            let often = control.check_often(Duration::ZERO);
-            passed(mac).await;
-            approve(mac, &next_join_request(mac).await).await;
-            often
-        })
-        .await;
-        let handle = joined.unwrap().expect("the approved join opens");
-        Self::syncing(app, root, handle).await
-    }
-
     /// Ana's laptop, paired with the code that her Mac shows.
     async fn paired(mac: &CovenHandle, route: &Route) -> Self {
         Self::paired_with(mac, |app| route.builder(app)).await
     }
-
-    /// The same, where `builder` opens the store.
-    async fn paired_with(mac: &CovenHandle, builder: impl Fn(&Coven) -> CovenBuilder) -> Self {
-        Self::paired_after(mac, builder, async |_, _| {}).await
-    }
-
-    /// The same, where Ana's Mac approves the pairing once `first` ran.
-    async fn paired_after(
-        mac: &CovenHandle,
-        builder: impl Fn(&Coven) -> CovenBuilder,
-        first: impl AsyncFnOnce(&Coven, &JoinControl),
-    ) -> Self {
-        let pairing = mac.add_device().await.unwrap();
-        let (app, root) = installation();
-        let control = JoinControl::new();
-        let (waiting, mut waits) = tokio::sync::watch::channel(false);
-        let asking = join_with_pairing(
-            builder(&app),
-            &pairing.qr_code,
-            None,
-            "Ana’s laptop",
-            |status| {
-                if matches!(status, BootstrapStatus::WaitingForApproval { .. }) {
-                    waiting.send_replace(true);
-                }
-            },
-            &control,
-        );
-        let (paired, _often) = join_with_response(asking, async {
-            waits.wait_for(|waiting| *waiting).await.unwrap();
-            first(&app, &control).await;
-            let often = control.check_often(Duration::ZERO);
-            passed(mac).await;
-            let status = mac.add_device_status(pairing.id).await.unwrap();
-            let Some(AddDeviceStatus::Waiting { request: Some(request) }) = status else {
-                panic!("the pass reads the request: {status:?}");
-            };
-            mac.approve_add_device(&request).await.unwrap();
-            often
-        })
-        .await;
-        let handle = paired.unwrap().expect("the approved pairing opens");
-        Self::syncing(app, root, handle).await
-    }
-}
-
-/// Ana's Mac and `other` each add a photo, and each reads the other's.
-async fn assert_syncs_both_ways(mac: &CovenHandle, other: &CovenHandle) {
-    let beach = photo(mac, "beach", vec![7; 3000]).await;
-    stored(mac, &beach).await;
-    wait_for_sent(mac).await;
-    passed(other).await;
-    assert_eq!(read_from_storage(other, "beach").await, vec![7; 3000]);
-    let forest = photo(other, "forest", vec![8; 3000]).await;
-    stored(other, &forest).await;
-    wait_for_sent(other).await;
-    passed(mac).await;
-    assert_eq!(read_from_storage(mac, "forest").await, vec![8; 3000]);
 }
 
 /// The Mac's address list as `handle`'s device has recorded it.
@@ -321,119 +227,12 @@ async fn a_large_file_goes_up_in_parts_and_down_by_ranges() {
     mac.close().await.unwrap();
 }
 
-/// How the store's history cuts Ana's phone, or Ben's, off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CutOff {
-    /// Ana removes the phone.
-    Device,
-    /// Ana removes Ben.
-    Member,
-    /// A copy of the phone is reset, and its new device takes the phone's
-    /// place.
-    Replaced,
-    /// Ana replaces her keys on the Mac.
-    Keys,
-}
-
-/// This device's member.
-async fn member(handle: &CovenHandle) -> MemberId {
-    let members = handle.members().await.unwrap();
-    members.into_iter().find(|member| member.is_self).expect("the device's member").id
-}
-
-/// The device of `app` opened again, with sync started.
-async fn reopened(route: &Route, app: &Coven, store: StoreId) -> CovenHandle {
-    let handle = route.builder(app).open(store, |_| ()).await.unwrap();
-    handle.start_sync().await.unwrap();
-    handle
-}
-
-/// Whether `state` says that `cut` stopped the device.
-fn says(cut: CutOff, state: &SyncState) -> bool {
-    match (cut, state) {
-        (CutOff::Device, SyncState::Removed { removal, .. }) => *removal == Removal::Device,
-        (CutOff::Member, SyncState::Removed { removal, .. }) => *removal == Removal::Member,
-        (CutOff::Replaced, SyncState::NeedsReset { reason, .. }) => {
-            matches!(reason, ResetReason::Replaced | ResetReason::DeviceIdInUse)
-        }
-        (CutOff::Keys, SyncState::NeedsReset { reason, .. }) => {
-            matches!(reason, ResetReason::MemberKeysReplaced { .. })
-        }
-        _ => false,
-    }
-}
-
-/// The phone is cut off while it is connected, or while it is closed. It
-/// hears why from the Mac, shows it, and still shows it once the Mac serves
-/// no more. The restore code it had before gives the same answer where the
-/// member's place or pair is gone, and restores a device where it isn't.
+/// The phone is cut off while it is connected, or while it is closed, and the
+/// Mac serves no more once the phone heard why.
 async fn a_cut_off_device_hears_why(cut: CutOff, connected: bool) {
     let (_computer, mac, route) = serving().await;
-    let phone = match cut {
-        CutOff::Member => Elsewhere::joined(&mac, &route).await,
-        _ => Elsewhere::restored(&mac, &route).await,
-    };
-    let Elsewhere { app, mut handle, _root } = phone;
-    let store = handle.store_id();
-    let code = handle.restore_code().await.unwrap();
-    let (device, person) = (handle.device_id(), member(&handle).await);
-    let copy = if cut == CutOff::Replaced || !connected {
-        handle.close().await.unwrap();
-        let copy = app.copy().await.unwrap();
-        if connected {
-            handle = reopened(&route, &app, store).await;
-            passed(&handle).await;
-        }
-        Some(copy)
-    } else {
-        None
-    };
-    match cut {
-        CutOff::Device => {
-            let (operation, _) = mac.remove_device(device).await.unwrap();
-            landed(&mac, operation).await;
-        }
-        CutOff::Member => {
-            let operation = mac.remove_member(&person).await.unwrap();
-            landed(&mac, operation).await;
-        }
-        CutOff::Replaced => {
-            let (other, _root) = installation();
-            other.add_copy(&copy.expect("the phone was copied")).unwrap();
-            let reset =
-                route.builder(&other).reset_device(store, "Ana’s phone", |_| ()).await.unwrap();
-            reset.close().await.unwrap();
-        }
-        CutOff::Keys => drop(mac.replace_member_keys().await.unwrap()),
-    }
-    if !connected {
-        handle = reopened(&route, &app, store).await;
-    }
-    let mut status = handle.test_sync_status();
-    handle.sync_now();
-    let shown = |status: &SyncStatus| says(cut, &status.state);
-    coven_foundation::clock::within(status.wait_for(shown)).await.unwrap();
-
-    let (new, _root) = installation();
-    let cancel = uncancelled();
-    let restored =
-        restore_from_code(route.builder(&new), &code, None, "Again", |_| {}, &cancel).await;
-    match (cut, restored) {
-        (CutOff::Device | CutOff::Replaced, Ok(restored)) => restored.close().await.unwrap(),
-        (CutOff::Member, Err(BootstrapError::Sync(SyncError::Removed(removal)))) => {
-            assert_eq!(removal, Removal::Member);
-        }
-        (CutOff::Keys, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { .. }))) => {}
-        (_, restored) => panic!("the old code: {:?}", restored.map(drop)),
-    }
-
-    mac.stop_serving().await.unwrap();
-    handle.close().await.unwrap();
-    let handle = reopened(&route, &app, store).await;
-    handle.retry_now().await.unwrap().await;
-    let state = handle.sync_status().await.unwrap().state;
-    assert!(says(cut, &state), "{state:?}");
-    handle.close().await.unwrap();
+    let silent = async || mac.stop_serving().await.unwrap();
+    hears_why_it_is_cut_off(&mac, |app| route.builder(app), cut, connected, silent).await;
     mac.close().await.unwrap();
 }
 
@@ -492,7 +291,7 @@ async fn the_keeping_computer_comes_back_with_its_members_new_keys() {
     wait_for_sent(&phone.handle).await;
     let before = mac.device_id();
     mac.close().await.unwrap();
-    let mac = kept_computer::builder(&computer.app)
+    let mac = photo_storage::builder(&computer.app)
         .restore_device(
             computer.directory.id(),
             code.as_str(),

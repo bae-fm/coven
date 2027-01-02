@@ -251,8 +251,11 @@ pub fn admitted_part<'a>(
     bytes: &'a [u8],
 ) -> Result<PartPermit<'a>, StorageError> {
     let part = session.next_part(bytes.len())?;
-    let publication =
-        PublicationRequest::new(Arc::new(UnrestrictedPublications), session.path().clone());
+    let publication = PublicationRequest::new(
+        Arc::new(UnrestrictedPublications),
+        session.path().clone(),
+        crate::ObjectNote::Plain,
+    );
     Ok(PartPermit::admit(session, bytes, part, publication))
 }
 
@@ -339,7 +342,8 @@ impl MemoryStorage {
             crate::ProviderAuth::S3(keys) => connection.set_s3_credentials(keys).await?,
             crate::ProviderAuth::CloudKit
             | crate::ProviderAuth::OwnComputer { .. }
-            | crate::ProviderAuth::AnotherComputer { .. } => {}
+            | crate::ProviderAuth::AnotherComputer { .. }
+            | crate::ProviderAuth::StorageService { .. } => {}
         }
         Ok(Self::from_memory(Arc::new(connection)))
     }
@@ -969,6 +973,9 @@ impl ProviderOps for MemoryProvider {
 #[path = "conformance.rs"]
 mod conformance;
 pub use conformance::Conformance;
+#[path = "storage_service_fake.rs"]
+mod storage_service_fake;
+pub use storage_service_fake::{ServiceFault, StorageServiceFake};
 
 #[cfg(test)]
 #[path = "test_utils_tests.rs"]

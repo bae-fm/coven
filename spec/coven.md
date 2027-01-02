@@ -1,8 +1,8 @@
 # coven
 
 Coven lets an app keep its data in SQLite on each device and sync it between a
-household's devices through cloud storage the household already pays for. There is
-no coven server. This document explains how it works and why, for someone deciding
+household's devices through cloud storage the household already pays for. It
+needs no server. This document explains how it works and why, for someone deciding
 whether the design is right.
 
 Two companion references hold what this document doesn't: [format.md](format.md),
@@ -80,10 +80,12 @@ An app like a music library or a notes app wants three things at once:
 - **Everyone ends up with the same data.** When Ana lands, her edits reach Ben,
   and Ben's reach her. If they both changed the same thing, every device makes
   the same choice about what wins, and nothing is lost silently.
-- **No one runs a server.** The household already has Dropbox, OneDrive, iCloud
-  or an S3 bucket. Coven syncs through that, and the provider sees only
+- **No one has to run a server.** The household already has Dropbox, OneDrive,
+  iCloud or an S3 bucket. Coven syncs through that, and the provider sees only
   encrypted bytes. A household without one can have one of its own computers
-  keep the store, and the app there serves it to the others (§20.2).
+  keep the store, and the app there serves it to the others (§20.2). Whoever
+  makes an app can also run a *storage service* that keeps its households'
+  stores (§20.11). That service gets encrypted bytes and no key to them.
 
 Coven is built for one person's devices or a household of up to about twenty
 people; four or five is typical. It is not built for high write rates or large
@@ -364,6 +366,18 @@ Appendix G lists them.
   her saved restore code. Her rows and her unsent writes stay on the phone, and
   the computer learns no key by it. A computer that deleted the storage would
   cost Carol as much, and no design stops that.
+- **A storage service is a provider that knows the household's devices.** The
+  first two assumptions are about it too. The service can read no name, no row
+  and no file. The service sees more than another provider does (§20.11): the
+  ids and the public signing keys of the members and their devices, who is an
+  admin, which device sent each slot, the network address that each request comes
+  from, and the objects' paths, sizes and times. The supplier that it stores files
+  with sees the sizes under names that the service made up, and the devices'
+  addresses.
+  The service tells a device that history stopped that device, as the keeping
+  computer does, and the device believes it. The service believes the members in
+  turn. It can't read a slot's entry, so it lets in whom the device that wrote
+  the entry says (§14.2).
 - **A person keeps their restore code private,** on paper or shown on a screen
   (§13.1). Anyone who sees it can open the store, given storage access, while its
   keys are current. Whoever holds that current key pair *is* that member to
@@ -2245,6 +2259,15 @@ the app calls again.
   retrying its journaled entry, sends nothing while it lasts and fails with
   `RateLimited`; what it had journaled keeps its record and wait, and a pass
   runs it once the cooldown ends.
+- **A storage service has a second limit, on downloads** (§20.11). Ben's phone
+  pins the whole library again and again, until the service signs no more
+  downloads for Household today. That answer is no cooldown of the connection:
+  Ana's ratings still go out in their slots, and her phone still uploads. Each
+  read of an object of more than 64 KiB fails with `RateLimited` until the wait
+  ends. For a range of more than 64 KiB the client sends no request. For a whole
+  object the client asks the service, which alone knows the object's size. Coven
+  keeps this wait in memory alone. An app that opens the store again asks once,
+  and hears how long is left.
 - **A failed save.** If saving the delay fails, the work that started it fails and
   won't retry on its own.
 
@@ -4231,8 +4254,9 @@ A store is shared by several people, each with several devices. Someone must be
 allowed to add Dan, and nobody may remove the last admin. No server decides
 that, so every device has to reach the same answer on its own. The computer that
 keeps a store (§20.2) decides nothing either: it lets devices in by the answer
-that it reached as one of them. This section says who the actors are and what
-each may do; §11 says how a change is made, and §12 how keys reach people.
+that it reached as one of them. Nor does a storage service (§20.11): it lets
+devices in by what the members' devices tell it. This section says who the
+actors are and what each may do; §11 says how a change is made, and §12 how keys reach people.
 
 A *member* is a person. Each member has a `MemberId` that never changes, and two
 current key pairs: one to sign with and one that others seal keys to (Appendix D
@@ -4414,9 +4438,11 @@ Household from a provider account, and Ana's is the account that holds it
 (§20.9). On S3, the entry records Ana's key, and every member reaches the store
 with an S3 key (§14.3). On a store that a computer keeps, the entry records
 that computer's public key, and every member reaches the store through that
-computer (§20.2). An entry giving a member another kind of access is
-refused, and so is any access entry, admission or invite share before Set up
-storage: until then the store has no kind of access to keep to. Without that,
+computer (§20.2). On a store that a storage service keeps, the entry records
+that, and every member reaches the store through the service (§20.11). An entry
+giving a member another kind of access is refused, and so is any access entry,
+admission or invite share before Set up storage: until then the store has no
+kind of access to keep to. Without that,
 an admin recorded with an S3 key on Household's folder would count as one who
 changes its sharing, which only the account holding the folder can do. Set up
 storage needs an admin author and applies once; the same author recording the
@@ -5211,7 +5237,9 @@ reads the slot and installs the pair. Signing with the old pair alone, it would
 hear that Ana's keys were replaced, and stop for good on the pair it made itself
 ([`replacing_device_keeps_its_way_in`](proofs/sequence/CovenSequence/ComputerAccess.lean)).
 Only when the computer knows neither pair as Ana's current one does the phone
-stop with `MemberKeysReplaced`.
+stop with `MemberKeysReplaced`. A storage service judges both statements in the
+same way
+([`both_pairs_keep_the_way_in`](proofs/sequence/CovenSequence/ServiceAccess.lean)).
 
 Ben might replace Ana's keys while her own replacement is contending. If his
 winning pair is one her device does not hold, it reports `MemberKeysReplaced`
@@ -5264,9 +5292,10 @@ journal files.
   copies, or has those keys copied to its current sealing key instead.
 - On a store that a computer keeps, each other device makes an *access pair* of
   its own, an Ed25519 pair, and keeps it as its provider credentials. The device
-  proves the pair to the computer each time it connects (§20.2). The pair never
-  leaves the device, and no code carries one, so a restored or paired device
-  makes another.
+  proves the pair to the computer each time it connects (§20.2). On a store that
+  a storage service keeps, each device makes such a pair, and signs each request
+  with it (§20.11). The pair never leaves the device, and no code carries one, so
+  a restored or paired device makes another.
 - The app can keep its own secrets, such as an API token, in separate keychain
   entries under the same access policy. Coven tracks their names so that deleting
   the local store removes them all, even when the database is damaged. Appendix
@@ -5319,7 +5348,8 @@ A *restore code* holds:
   an S3 key (below). When a computer keeps the store, the location is that
   computer's public key, with its address list: its name and the addresses where
   devices reach it (§20.2). It has no list until that computer first serves the
-  store.
+  store. When a storage service keeps the store, the location is the service's
+  address (§20.11).
 
 Coven returns the code at setup and whenever the member's keys are replaced, and
 `restore_code()` shows it again. On a store that a computer keeps, the code from
@@ -5580,7 +5610,9 @@ built without coven's `block-store` feature (api.md [E1](api.md#e1-opening)):
 it needs nothing of Google's for its keychain.
 
 Storage access is separate. On a store that a computer keeps there is nothing to
-enter: the code's own keys let the device in while they are current (§20.2). On
+enter: the code's own keys let the device in while they are current (§20.2). A
+store that a storage service keeps needs nothing more either, so the code alone
+gets Ana back in when each device of hers is lost. On
 S3 the person keeps their access key apart, in a
 password manager say, and enters it, unless the saved entry supplied it. On
 Dropbox and OneDrive, the new device asks coven to sign in to the person's own
@@ -5636,9 +5668,10 @@ Ana types her restore code on her new laptop and signs in to her Dropbox. Then:
    Ana's new pair, which is the replacement
    ([`pair_without_floor_key_left`](proofs/sequence/CovenSequence/FloorCopies.lean)).
    The old code fails the same way whether or not history has aged into a floor
-   since. On a store that a computer keeps, the laptop doesn't get as far as
-   reading: the computer answers the old code's statement with the replacement
-   (§14.2), and the call fails with `MemberKeysReplaced`, naming no device.
+   since. On a store that a computer or a storage service keeps, the laptop doesn't
+   get as far as reading: the keeper answers the old code's statement with the
+   replacement (§14.2), and the call fails with `MemberKeysReplaced`, naming no
+   device.
 
    The laptop looks in the floor, then in the slots, for a copy that gives its
    pair the floor's sealing key, and so does an unlock that holds no store key
@@ -6011,6 +6044,15 @@ An invite needs an address to lead to. Until the computer first serves the
 store, no address is known for it, and making an invite or a pairing fails with
 `InvalidConfiguration`.
 
+**An invite to a store that a storage service keeps** works in the same way. The
+code statement names the service's address in place of the computer's key, and
+the service gives the holder of the code those same requests. It judges the
+code by the keys that the members' devices told it, the expiry by its own clock,
+and the end by what is at the two paths. Two things are easier there. The service
+knows of Dan's admission as soon as the slot is created (§14.2), so it reads
+nothing forward. And it has an address from the start, so Ana can invite Dan as
+soon as the store is set up.
+
 Ana may make more than one invite for the same account: she sends Dan one, then
 he comes over and she shows him another in person. The share the first granted
 serves the second, so making it sends no new grant. The account stays shared
@@ -6031,7 +6073,7 @@ while either invite is open (§14.2), whichever of Ana's devices made it.
 | the store's first key id, from creation | identifying the store's first key |
 | Ana's device id, and the latest slot it had applied when making the invite | which device's approval Dan's phone trusts, and where it starts reading |
 | on S3, an access key made for Dan | reaching storage; Ana makes it in the provider's console (§20.10) |
-| on a store that a computer keeps, Ana's member id and the signature of the code statement | sending the request and reading its outcome before history knows Dan (above) |
+| on a store that a computer or a storage service keeps, Ana's member id and the signature of the code statement | sending the request and reading its outcome before history knows Dan (above) |
 | on Dropbox and OneDrive, the account the folder was shared with: the address it went to and, on Dropbox, Dropbox's id for the account when the share reports one | Dan's phone checks the sign-in is that account's before it keeps it or accepts the share (below), and the app can name the account before anything connects |
 
 **Fixing the member id.** Ana chooses the member id before showing the invite,
@@ -6172,7 +6214,7 @@ circle for good
 
 The admission records how a new member reaches storage: their provider
 account, the id of the S3 key made for them and who holds it, or the computer
-that keeps the store. Any admin can
+or the storage service that keeps the store. Any admin can
 then take it back later (§14.2, §14.3). A recovery records the new S3 key its
 invite carries in the same entry.
 
@@ -6246,8 +6288,8 @@ its pending record, and where each invite is: granting its access, waiting for i
 decision with the code to show again, or approving it. An invite for a new
 person gives the role that Ana picked for them. An invite for a member's new keys
 gives no role, because that member keeps the one they have (§13.3). An invite to
-a store that a computer keeps names no account, so Ana tells two of them apart
-by the role and by when she made each. An approval under way names the
+a store that a computer or a storage service keeps names no account, so Ana
+tells two of them apart by the role and by when she made each. An approval under way names the
 operation that binds the pair, so Ana's app shows it as being approved,
 follows its outcome, and offers no second decision. They
 are a view of its operations journal, `coven_invites` (§4), which a live query
@@ -6880,12 +6922,13 @@ Ana closes the screen: added, declined, refused or expired. Closing then only
 forgets it, its storage work done or under way. A stop for good forgets it at
 once, as it ends the device's invites (§14.1).
 
-**On a store that a computer keeps,** the pairing code carries a code statement,
-as an invite does (above), signed with Ana's pair for this pairing. The laptop
+**On a store that a computer or a storage service keeps,** the pairing code
+carries a code statement, as an invite does (above), signed with Ana's pair for
+this pairing. The laptop
 has no pair of Ana's before the handover, so it connects with that statement
 alone, sends its request and reads the handover. Then it connects again, as a
 restore does: with a statement signed by the pair that the handover gave it.
-That pair is Ana's current one, so the computer lets the laptop read history
+That pair is Ana's current one, so the keeper lets the laptop read history
 before the laptop is registered.
 
 **Two codes on S3.** On Dropbox, OneDrive and iCloud the new device reaches
@@ -7313,11 +7356,17 @@ another registration replaced it, or that its member's keys were replaced. For
 the last it names the member and not the device that wrote the replacement, so
 `MemberKeysReplaced` names none.
 
+A storage service that keeps the store says the same of a device that an entry
+stopped (§14.2), and the device stops in the same way. Carol's phone was off as
+Ana removed it, and can read no slot at the service either.
+
 A device stops on such an answer only as it connects. An open connection can be
 older than the pair the device now has: Carol's phone replaced her keys itself,
 and the connection from before proved the old ones. When a request on an open
 connection is answered with a stop, the phone connects again, says who it is
-now, and takes the answer to that.
+now, and takes the answer to that. A request to a storage service can be as old,
+since each one says who the device is. So the phone sends a request that is
+answered with a stop once more, with what it says of itself now.
 
 Every device reads the same entries, so every device can tell which other
 devices have stopped. Ana's laptop registers at slot 30. At slot 48 her phone
@@ -7391,6 +7440,8 @@ pending list of each device that does the work shows its progress.
 - **A store that a computer keeps:** there is nothing to take back. The computer
   asks the store's history who may connect (below), so the slot that removes Ben
   is also what shuts him out.
+- **A store that a storage service keeps:** nothing to take back either. The
+  service shuts Ben out in the step that creates the slot (below).
 
 Ben removes Dan while Ana, the folder owner, is offline. Ben's removal lands,
 and Ana's devices take Dan's access back: her next pass does the unsharing, and
@@ -7441,6 +7492,56 @@ the devices that are in by it, since one of them may have to store what the slot
 waits for, such as a copy of a key. It tries a reading that failed again before
 it judges the next request.
 
+**A storage service lets in whom the members' devices name.** The service has no
+store key, so it can't read a slot. Say Ben's phone claims slot 60, whose entry
+removes Carol's phone. In the request that creates the slot, Ben's phone also
+says what the entry changes of who belongs to the store: "remove this device".
+The service creates the slot and applies the change to its *roster* in one step.
+Carol's next request is answered with the stop, its kind and slot 60
+([`removal_stops_at_once`](proofs/sequence/CovenSequence/ServiceAccess.lean)).
+
+The roster has the members with their roles and public signing keys, and the
+devices, as the entries made them. A device tells the changes of these entries:
+an admission, a recovery, a removal, a role, a registration with the device it
+replaces, and a member's new keys. The service needs no other entry. It learns
+the store's first member and device from the request that makes the store's
+library there (§20.11), and an invite's end from what is at the code's path
+(§13.2).
+
+- **The change goes with its slot.** A device that told the service in a request
+  of its own could crash before that request, and Carol's phone would go on
+  reading. So there is no such request. The attempt that a device records before
+  it sends a claim (§5.1) has the change too, and a claim sent again after a crash
+  tells it again. Until the claim settles, `coven_pending` shows the removal as
+  not done.
+- **Each slot counts once.** The service keeps the number of the last slot that
+  was created, and creates the next one or none. An empty path is not enough: a
+  slot below the floor is deleted (§16.6), and a late copy of the request that
+  created it would make its change again
+  ([`late_copy_makes_an_admin_again`](proofs/sequence/CovenSequence/ServiceAccess.lean)).
+  With the number, the roster is the one that the store's own entries give
+  ([`roster_is_history`](proofs/sequence/CovenSequence/ServiceAccess.lean)).
+- **The roles of §10.1 hold.** An admin's device changes the members, removes
+  another member's device and replaces another member's keys. Each member's device
+  adds and removes devices of that member, and replaces that member's keys. The
+  service refuses a slot whose change isn't its author's to make, so nobody
+  learns of it as an entry either.
+- **The service can't check the change against the entry.** A member who changed
+  the program on their phone could tell the service less than the entry says, or
+  something else. They could do no more with it than their role allows, and the
+  devices still go by the entries. §3 assumes that members don't.
+
+The service answers as the computer does, with "in", "stopped" or "not admitted",
+which says whether the invite ended. A stop after a replacement of keys has the
+kind `MemberKeysReplaced`. When the service's own storage fails, it says nothing
+of the device, and the device tries again as after a network failure (§6.7).
+
+Dan's phone is downloading a film from the service's storage supplier as Ben
+removes Dan. The service signs no further link for the phone. One link gives a
+bounded number of bytes, such as 32 MiB at bae's service, so the phone gets the
+bytes of the links that it has, and the download ends with them (§20.11). An
+upload under way is never published, and the service ends it with the removal.
+
 **One lost device.** These providers can't cut off one device of an account
 alone. To lock out a lost phone:
 
@@ -7449,19 +7550,19 @@ alone. To lock out a lost phone:
 | Dropbox, OneDrive | remove the app's access from their account, then sign in again on the devices they keep |
 | iCloud | remove the lost device from their Apple account |
 | S3 | the member makes a new key in the provider's console, replaces their key with it on a device they keep, and deletes the old one there (§14.3) |
-| a store that a computer keeps | nothing at a provider: removing the device shuts it out |
+| a store that a computer or a storage service keeps | nothing at a provider: removing the device shuts it out |
 
 `remove_device` returns the step for Dropbox, OneDrive and iCloud. On S3 it
 returns none: the lost phone shares its member's key with their other devices,
 so removing the device alone changes nothing at the provider, and replacing
-the key is the member's own change (§14.3). On a store that a computer keeps it
-returns none either, since there is no step to take.
+the key is the member's own change (§14.3). On a store that a computer or a
+storage service keeps it returns none either, since there is no step to take.
 
 A thief who can unlock the phone has more than the phone's access. The phone's
 custody holds Carol's private keys, and with them the thief can make another
-device that signs as Carol does, which the computer lets in. So after a theft
-Carol removes the phone and also replaces her member keys (§12.3). Then the
-computer lets in neither the phone nor a device made from its keys. What the
+device that signs as Carol does, which the computer or the service lets in. So
+after a theft Carol removes the phone and also replaces her member keys (§12.3).
+Then the keeper lets in neither the phone nor a device made from its keys. What the
 phone had already read stays readable to the thief, as on each provider.
 
 **Telling a device it is cut off.** A lost phone of the account that holds the
@@ -7475,7 +7576,8 @@ devices doing it is enough. A refusal names why: `DeviceNotGone` when the
 device's removal hasn't reached this device's history yet, so the call works
 after the next pass; `NotStoreOwner` when her account doesn't hold the store,
 which `holds_store` tells the app beforehand, so it can leave the button out;
-and `NoAccountShared` on S3 and on a store that a computer keeps.
+and `NoAccountShared` on S3 and on a store that a computer or a storage service
+keeps.
 
 Removal changes no ciphertext or private key anyone already obtained. Confirmed
 cut-off prevents further reads and publishing. Until then, every device still
@@ -10575,7 +10677,24 @@ or refused credentials, once credentials or the connection change or the app
 starts sync. Its
 pending record shows the failure meanwhile (§19.1). Nothing is undone: the
 held write keeps its file, and the writes wait. Every failure that stops a
-bound upload stops writes slots too, so the hold adds no failure of its own.
+bound upload stops writes slots too, so the hold adds no failure of its own,
+with one exception below.
+
+**A full store at a storage service still takes bound files.** Household has 100
+GB at a storage service, and they are used up. Full storage at another provider
+refuses each object, so writes stop. The service refuses files alone: a new
+track doesn't upload, and ratings still go out (§20.11). Were a cover refused as
+a track is, the hold would stop Ana's ratings over a picture. So her device
+tells the service that the cover is the file of a bound reference, and the
+service takes it, up to an allowance for these files together: 1 GiB and a
+twentieth of the store's amount. The covers of a store of that size stay far
+below it.
+
+The allowance can still run out, and this is the exception: slots go through,
+and the cover doesn't. The hold stays, and the writes wait as above. The record
+of the failure is `StorageFull`, which names what is full and how much of it is
+used. Coven publishes no row whose bytes don't arrive, so the two ways out are
+more room, and the write described next.
 
 **When the file can't come back.** Ana's cover can't upload and never will:
 its bytes are gone, or the account stays full. Nothing sends the writes behind
@@ -11943,7 +12062,8 @@ the devices that clean up a gone device's files end its uploads too.
   the device's folder, with every temporary in it (Appendix E.2). On CloudKit it
   queries the upload records in the device's folder, and deletes each one not
   published, with its parts (Appendix E.1). On the keeping computer it asks for
-  the sessions in the device's folder, and ends each, which deletes its file.
+  the sessions in the device's folder, and ends each, which deletes its file. A
+  storage service tells the ids of the device's uploads, and ends each.
 - **What it can't see.** A Dropbox upload session has no path, and no one but
   the device that began it can list or end it; Dropbox discards it 7 days after
   it began. A OneDrive session still receiving parts is the same until it
@@ -13664,11 +13784,13 @@ The state is one of, in the order an app lists them:
   It is never "not synced": the location is still there to sign in to.
 - **No access to storage:** signed in, but the account isn't allowed
   (`PermissionDenied`, `AccessNotGranted`); or the computer that keeps the store
-  has another store now (`AnotherStore`), or its history doesn't admit this
-  device (`NotAdmitted`).
-- **Storage full** (`QuotaExceeded`), **storage folder missing**
-  (`ContainerNotFound`) and **clock wrong** (`ClockSkew`). Coven retries full
-  storage by itself (§6.7), so sync goes on once the person frees space.
+  has another store now (`AnotherStore`), or this device isn't admitted, as that
+  computer or a storage service says (`NotAdmitted`).
+- **Storage full** (`QuotaExceeded`, or `StorageFull` at a storage service),
+  **storage folder missing** (`ContainerNotFound`, which a service also answers
+  for a store that it doesn't keep) and **clock wrong** (`ClockSkew`). Coven
+  retries full storage by itself (§6.7), so sync goes on once the person frees
+  space.
 - **Update needed:** a slot, a write or a stored object needs a newer app or
   coven.
 - **Removed:** this device isn't in the store, and won't be again. It says
@@ -14373,12 +14495,13 @@ what the proofs establish (§22).
 
 ### 20. What coven needs from a provider
 
-Nobody runs a server for coven. Everything that keeps a store consistent, such
+Coven needs no server. Everything that keeps a store consistent, such
 as exactly one device winning slot 41 or the floor never moving backward, rests
 on a handful of things the provider does for it. When one of the household's
 computers keeps the store, coven supplies the same things itself, from a folder
 on that computer's disk, and the app on that computer serves them to the store's
-other devices. This section names those
+other devices. A storage service, which whoever makes an app can run for its
+households, supplies them by coven's rules too (§20.11). This section names those
 things, says why each is needed, and then describes how each provider supplies
 them: signing in, where a store's objects live, how large objects are published,
 how S3 services are told apart and checked, how access is shared, and how S3
@@ -14396,12 +14519,14 @@ policy a member key needs.
 #### 20.1 The requirements
 
 A store lives on exactly one provider: an S3-compatible service, Dropbox,
-OneDrive, iCloud through CloudKit, or the *keeping computer*, one of the
-household's own, which keeps the store in a folder on its disk. Every member
+OneDrive, iCloud through CloudKit, the *keeping computer*, one of the
+household's own, which keeps the store in a folder on its disk, or a *storage
+service* (§20.11). Every member
 reaches a cloud provider with their own account, or on S3 their own access key.
 On a store that a computer keeps, each other device reaches the storage through
-that computer, with no account (§20.2). Coven
-needs eight things from each provider.
+that computer, with no account (§20.2), and a storage service needs no account
+either. Coven needs eight things from each provider. A storage service gives the
+first seven, and has limits of its own in place of the eighth.
 
 **Create once.** Create an object only if its path is empty, and refuse an
 occupied path without replacing its bytes. Ana and Ben both try to create slot
@@ -14472,7 +14597,8 @@ Dropbox, OneDrive and iCloud share with an account. S3 has no sharing that
 works the same on every service, so coven shares nothing there; each member has
 their own access key instead (§20.10). On a store that a computer keeps, there is
 nothing to grant or revoke: the computer asks the store's history who may
-connect (§14.2).
+connect. Nor is there at a storage service, which the members' devices tell who
+belongs to the store (§14.2).
 
 **Usage on the member's own account.** What a member's device asks of the
 provider counts against that member's own account, or on S3 the bucket
@@ -14486,9 +14612,16 @@ CloudKit's private and shared databases, which count against their owner's
 iCloud storage; the public database counts against the app's container. A store
 that a computer keeps uses that person's own disk and network.
 
+*The exception is a storage service* (§20.11). Whoever runs it pays for each
+store. So the service limits each store apart, and no store uses up what another
+has. It limits three things: how much a store may store, how many requests its
+devices make, and how many bytes they download. Nobody uses it with an id that
+they pulled out of an app: a store is made with a permit that whoever runs the
+service signs.
+
 #### 20.2 The providers and signing in
 
-The five providers reach these requirements in different ways. In brief:
+The six providers reach these requirements in different ways. In brief:
 
 | Provider | Members reach the store by | Large objects published by |
 |---|---|---|
@@ -14497,6 +14630,7 @@ The five providers reach these requirements in different ways. In brief:
 | iCloud (CloudKit) | a CloudKit share of the store's zone, from their own account | an atomic save once every part exists |
 | S3 services | their own access key | per service: conditional completion, or a conditional copy |
 | The keeping computer | that computer, over a connection to the app there | a rename that fails on an occupied name |
+| A storage service | the service's address, with requests that each device signs | its own record of what is at the path, written once the supplier has each part (§20.11) |
 
 **Least privilege.** Access starts at the least privilege that supports the
 store. Full-account access exposes the person's unrelated files, and Dropbox's
@@ -14871,7 +15005,8 @@ paths. A Dropbox shared folder, a OneDrive folder and an S3 bucket each hold
 one store (below). A CloudKit store has a zone of its own, `coven-<store>`,
 which setup creates: a CloudKit share covers its whole zone, so a second store
 in it would reach the first store's members. A store that a computer keeps has
-a folder of its own (below).
+a folder of its own (below). A storage service keeps each store apart by its id,
+so a store there needs no location marker.
 
 An S3 location names a bucket, with the region, endpoint and profile that reach
 it (§20.7). Ana sets up Household in her bucket `household`, and Household's
@@ -15245,8 +15380,8 @@ one time, also after the file is copied to another disk, which the file system's
 own time of the file would not survive.
 
 **Resolution.** Providers report times at different precisions: whole seconds on
-S3 and Dropbox, milliseconds on CloudKit, nanoseconds on the keeping computer,
-whatever digits OneDrive returns. Coven
+S3 and Dropbox, milliseconds on CloudKit, nanoseconds on the keeping computer
+and at a storage service, whatever digits OneDrive returns. Coven
 keeps each time with its resolution δ, compares at that precision, and never rounds
 a time or invents an order within an equal time. It stores times as integer
 seconds and nanoseconds, because a platform type such as Windows's 100 ns
@@ -15259,8 +15394,8 @@ how it was read.
 
 **Revisions.** Each provider has its own revision: Dropbox's `rev`, OneDrive's
 `eTag`, CloudKit's change tag, on S3 a generation, a version id, or a value
-coven stores itself, and on the keeping computer an id that coven makes for each
-replacement. A revision proves freshness, not equal bytes: an occupied
+coven stores itself, and on the keeping computer and at a storage service an id
+that is made for each replacement. A revision proves freshness, not equal bytes: an occupied
 immutable path still needs §5's complete byte comparison.
 
 **Checksums** name their algorithm, encoding and scope (whole object, or a
@@ -15309,7 +15444,10 @@ and on most S3 services a multipart completion carrying the create-once
 condition (*conditional completion*). The keeping computer collects the parts in
 a file at the session's reserved name (below), then gives that file the object's
 name in one rename that the file system refuses when the name is taken
-(Appendix E.13).
+(Appendix E.13). At a storage service the parts go to its supplier under a name
+that no path has, and the service then records that the object is at its path
+(§20.11). A storage service takes one request for an object of up to 64 KiB, and
+parts for a larger one.
 
 Where it doesn't, coven uploads to a private *temporary* and publishes it with one
 server-side copy that refuses an occupied name. On personal OneDrive, a session
@@ -15533,7 +15671,8 @@ results is refused this way, never silently accepted. Where no setting makes a
 check hold, no override can either: a server that accepts writes to an occupied
 name, such as Garage, is refused with `CreateOnce`.
 
-Then the **provider check** runs on every provider:
+Then the **provider check** runs. At a storage service it also shows that the
+service reaches its supplier, where the service puts the test object (§20.11):
 
 1. Create a fresh sealed test object, and require a second create to be refused.
 2. Read it back whole and by range.
@@ -15790,8 +15929,8 @@ names it, whichever of the owner's devices recorded the share (§13.2).
   `DbError::ProviderRequestRunning` and changes nothing, since that request's
   reply may come before the confirmation; Ana calls again once it ends.
   Ana's phone is on Dropbox, OneDrive or iCloud; on S3, and on a store that a
-  computer keeps, the call is refused with `NoAccountShared`, since no account
-  is shared.
+  computer or a storage service keeps, the call is refused with
+  `NoAccountShared`, since no account is shared.
 
 #### 20.10 S3 member keys
 
@@ -15813,6 +15952,193 @@ to make a key by hand: the bucket and the *member policy* filled in for it
 (Appendix E.12). A key with that policy reaches only the store's bucket. Setup
 checks the provider with the key before using it (§20.8), so a key that reaches
 too little fails there.
+
+#### 20.11 A storage service
+
+Carol's household has no cloud account that it wants to use, and no computer
+that is always on. The maker of her music app runs a *storage service*: a program
+on the internet that keeps stores for households. Carol makes no account there.
+Her app has the service's address and gets a *permit* for her store, and the
+first device of hers sets the store up with both. Dan then joins by an invite,
+and Carol gets back in with her restore code, as on each other provider.
+
+Coven has the service's rules, in the crate `coven-service`, and the message
+format ([format.md D16](format.md#d16-the-requests-to-a-storage-service)).
+Coven runs no service. Whoever makes an app runs these rules in a program of
+their own, which gives them a place for records, a clock, ids and a way to send
+requests. bae's is a Worker on Cloudflare.
+
+**Two places for bytes.** The service stores the small objects by which devices
+sync itself. A *storage supplier* stores files and large objects, in a bucket
+that the service alone has a key to.
+
+- *At most 64 KiB:* the object goes to the service in the request that creates
+  it, and comes back in the answer that reads it. Most slots are this small, and
+  so are the floor pointer, join requests and markers.
+- *More than that:* the object goes between the device and the supplier, and the
+  service passes no byte of it. The service signs a link for each part, and one
+  for each read.
+
+The service sends a small file, such as a thumbnail, on to the supplier, and
+reads it there. A service's own storage has an end: bae's has 10 GB for each
+store. So files, however many, take no room from the slots.
+
+The limit of 64 KiB comes from what the two ways cost. A request to the service with a small
+object in it costs what a request that returns a link does, and saves the
+device a second request. A large object would cost the service's memory and time
+for each byte.
+
+**The service decides what is at a path.** The supplier can't: Backblaze refuses
+each upload that asks for an empty name ([notes](../notes/providers.md)). So no
+device gives the supplier a path, and the service has a record of what is at each
+one. Ana's phone and Ben's laptop both claim slot 41, each with a slot of 2 MB:
+
+1. Each tells the service that it begins an upload of 2 MB for `seq/41`, with an
+   id that the device made and recorded. The service makes up a name that it uses
+   once, such as `<store>/7c1e…`, records it, and begins an upload to that name
+   at the supplier.
+2. Each asks for a link for its one part, and says the part's length and its
+   SHA-256. The supplier takes those bytes under that link, and no others. Each
+   sends the part straight to the supplier.
+3. Each asks the service to finish. The service has the supplier complete the
+   upload, then looks at its record of `seq/41` again and writes it, in one step
+   with nothing in between. Ana's request comes first, so slot 41 is hers, with
+   the service's time, an id and a revision.
+4. Ben's finds the path occupied. He hears `AlreadyExists`, and the service
+   deletes his object at the supplier.
+
+So one device wins, no reader sees an object before it is whole, and nothing
+depends on what the supplier does when two writers meet. A replacement of the
+floor pointer is a step of the same kind: the service compares the revision and
+writes the new pointer together. One program runs the steps of one store, one
+after another, and each answer goes out once its step would last.
+
+- **A link used twice changes nothing.** A device sends each large object in
+  parts, also when one part is enough, because a link to a part stops working once the upload is
+  complete. Used again before that, the link takes the same bytes.
+- **Lost answers settle.** The device recorded the upload's id first. A finish
+  that is sent again finds that id at the path and succeeds. So does one where
+  the supplier had completed the upload and the service never heard it: the
+  service looks for the object under its name.
+- **An upload goes on** after a crash or a new network: the service asks the
+  supplier which parts arrived whole. An upload that isn't finished within 7 days
+  ends, and the device begins again.
+
+**Nothing stays at the supplier that no path has.** Before the service asks the
+supplier for anything, it puts the made-up name on a list of what to remove, with
+a time. The step that gives the object its path takes the name off. A lost race,
+an upload that ends, a removed device's upload and a deleted object put it on
+again, for now. At each time the service removes what is under the name:
+unfinished uploads, and each version, since Backblaze keeps a deleted object as
+an old version until someone deletes the version. A removal that fails gets a
+later time.
+
+A device that hears no answer begins its upload again, and the supplier then can
+have two uploads under one name. The first id that the supplier answered counts.
+Once the object has its path, the service looks at the name again and ends the
+other upload. The removal first looks at the path's record, so an object that has
+its path stays.
+
+**Each request stands alone.** A device sends one HTTPS request, signed with its
+access pair (§12.4) over the service's address, the store's id and the whole
+request. In the request are the same statements that a keeping computer gets when
+a device connects: who the device is, signed with its member's pair, and a code's
+statement while it joins. The service judges them as §14.2 says, and allows a
+device what the table in §20.2 gives it, with one difference. The service can't
+read the floor, so it lets each registered device delete any slot. §3 trusts the members
+with that, as with S3, where a member's key deletes each object.
+
+A request has the device's time, and the service refuses one that is more than 5
+minutes off. The service tells the device the service's time, and the device
+corrects its requests by the difference and sends this one again.
+
+**The store's library at the service.** The service has one *library* for each
+store it keeps, which a permit makes. Setup asks for it before the point of no
+return (§20.8). The service records the device that asks as the store's first
+device, and its member as the first admin. An undone setup leaves the library
+there with no object in it, and a later setup of the store goes on with it. The
+service also records a *region*, Europe or the United States, by where that
+request came from. Each region has a bucket of its own at the supplier. The
+store's large objects stay in that region.
+
+**A permit** says how many bytes a store may store, and until when:
+
+| It has | So that |
+|---|---|
+| the store's id | it is of no use to another store |
+| a number | a later permit has a higher one. The service takes the last permit again, which changes nothing, and refuses each other one whose number is not higher |
+| the amount in bytes | the service can refuse what doesn't fit |
+| the second at which the amount ends | the store closes to new files without a request from anyone |
+| the signature of whoever runs the service | nobody else can make one |
+
+Whoever has a later permit can give it to the service: a device of the store, or
+whoever runs the service. The later permit sets the new amount and the new end at
+once, so it also reopens a store that closed. `present_storage_permit` does this
+for the app, and has this device's uploads that found no room try again. Another
+device's uploads try again when their own wait ends, after 5 minutes at most
+(§17.9). Coven doesn't say who gets a permit or what it costs. That is between the
+app's maker and the household.
+
+**What counts.** The service adds up what it records, and asks the supplier
+nothing. An upload counts from its beginning, so two that fit one by one and not
+together can't both begin. A delete takes its bytes off at once. `storage_amount`
+gives the app the amount, its end and what is used.
+
+What the service refuses depends on the path, not on the size. Say Household's
+100 GB are used up, or its amount ended yesterday:
+
+| Objects | Full or closed | Their own bound |
+|---|---|---|
+| files | refused before a byte is sent, with `StorageFull` naming the amount and what is used | the amount |
+| files of bound references (§17.4) | accepted | 1 GiB and a twentieth of the amount |
+| slots, snapshots, floor bodies, the floor pointer, join requests and markers | accepted | 4 GiB and a fiftieth of the amount, and 8 GiB at most |
+
+Devices go on reading, syncing and deleting, so the person can make room. Each
+bound of the third column is far above what a store of that size needs: it stops
+a changed program, not a household. The 8 GiB fit in the service's own storage.
+All of these count towards what is used. The service deletes nothing when an
+amount ends.
+
+**Limits.** The service limits the requests of each store: 10,000 at once, and 5
+more each second. Four devices that look for new slots twice a minute use a
+twentieth of what comes back. The devices of a store over the limit get
+`RateLimited` with a wait of 1 to 60 minutes, and send nothing until the wait
+ends (§6.7).
+
+The service also limits the bytes that the store's devices download by links: the store's
+amount and 50 GB at once, and three times the amount and 50 GB more in each 30
+days. Three times what is stored is what Backblaze sends for no charge. A store
+over this limit gets no link, and each other request goes on: slots, listings,
+small objects, deletions and uploads. So one device that downloads without end
+delays nobody's writes. Coven waits for downloads alone (§6.7).
+
+A program that uses up a limit needs the keys of a device of the store, so it
+harms that store alone. A removed device's requests, and those of a device that
+the service doesn't know, count towards no store.
+
+**The supplier can change.** One module of the service's rules knows the supplier:
+it signs links and sends the supplier's requests. The devices know neither the
+supplier's name nor its key. They follow the links they get.
+
+**What the service logs.** The service logs what fails, and no address, name or
+path.
+
+**Edge cases.**
+
+- **A link that ended.** A link works for 10 minutes for a part and 5 for a read.
+  The supplier judges it as the request arrives. An upload or a download that
+  began goes on, however slow the network is.
+- **A read of many bytes.** One link to read gives at most the number of bytes
+  that the service's settings say. Ana's phone reads a film of 2 GB, and asks for
+  the next link each time it has the bytes of the last one.
+- **An object that another device deletes.** The service answers Ben's read with
+  a link, and Ana's device deletes the object before Ben's request reaches the
+  supplier. Ben hears `NotFound`, as at each provider.
+- **Another device id at the same library.** A restored device isn't registered
+  yet. It reads, and creates the slot that registers it. Until then it writes
+  nothing else.
+- **A store can't move** to a service or away from one, as it can't between other
+  providers (§20.3).
 
 ### 21. Costs
 
@@ -15893,6 +16219,12 @@ slot reads are in flight beside the files.
 fails, and calling again after a failure is another call. What a provider does
 inside one call isn't counted apart: a redirect, a listing's further pages,
 OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
+
+**At a storage service** a large object takes more requests than elsewhere. An
+upload of n parts takes n + 2 requests to the service, to begin, to sign each
+part and to finish, and n to the supplier. Each read takes one to the service and
+one to the supplier. An object of up to 64 KiB takes one, and a quiet pass takes
+its two.
 
 #### 21.2 What else stays bounded
 
@@ -16085,6 +16417,9 @@ What the models cover:
 - **Whom a keeping computer lets in,** and what it tells a device that history
   stopped, hasn't admitted yet, or knows by an old pair (§14.2). The signatures
   and the connection are taken as given.
+- **Whom a storage service lets in.** Its roster is the one that the entries of
+  the store's slots give, whichever requests arrive late or twice (§14.2). That
+  the devices tell each entry's change as the entry has it is taken as given.
 - **Pieces of storage behaviour,** such as copy publication and upload sessions.
 
 What they don't cover:
@@ -16577,7 +16912,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_device_reset` | the reset notice with old and new device ids (§19.3) |
 | `_coven_keeping` | the one row of a computer that keeps the store: the transaction of its setup that stores the files of this device here writes it, and a reset and a restore in place write it in the new installation. Staging, reads and the refusals of §20.3 go by it, in each state of the connection |
 | `_coven_device_id_in_use` | the one row a copy writes when it stops because another installation uses its device id: the slot that showed it, kept until a reset or deletion (§19.3) |
-| `_coven_told_stop` | the one row a device writes when the computer that keeps the store tells it that it stopped for good: what stopped it and the slot that did, which the device didn't apply; kept until a reset or deletion (§14.1) |
+| `_coven_told_stop` | the one row a device writes when the computer or the storage service that keeps the store tells it that it stopped for good: what stopped it and the slot that did, which the device didn't apply; kept until a reset or deletion (§14.1) |
 | `_coven_sql_versions` | the version of each app collation and deterministic function the store's indexes were last built with, and of the SQLite that last opened the store for writing (§4) |
 
 ### C.2 Storage format versions
@@ -16760,7 +17095,8 @@ A member's keys are two key pairs, kept together:
 | A confirmation number | SHA-256 of a label, the invite or pairing id and the request's two public keys, reduced to six digits |
 | Sealing a pairing's handover | anonymous sealed box to the request's sealing key: X25519 with XChaCha20-Poly1305, with its own label |
 | A connection to a computer that keeps a store | TLS 1.3 with an Ed25519 raw public key (RFC 7250) on each end |
-| What a device, a code and a keeping computer say of themselves there | Ed25519 signatures, each with its own label (format.md D15) |
+| A request to a storage service, and the permit of a store there | HTTPS, and an Ed25519 signature with a label of its own over the whole request, or over the permit (format.md D16) |
+| What a device, a code and a keeping computer say of themselves to each other, or to a storage service | Ed25519 signatures, each with its own label (format.md D15, D16) |
 | Key introductions | SHA-256 of the key's exact 32 bytes, with a key id from the app's id source |
 | Slot signatures | over the path and a SHA-256 hash of every preceding byte |
 | A file | a random key of its own; its storage name is a new object id from the app's id source (§17.5) |
@@ -16832,7 +17168,7 @@ keeps them apart from the app's own Block Store entries:
 
 | Scope | Entries | Deleted when |
 |---|---|---|
-| Device-only: never leaves this device or its backups | device id, store keys, member keys, provider credentials, which for a store that a computer keeps are the store's key pair on that computer and the device's access pair on each other (§12.4, §20.2), a storage setup's own credentials until it finishes, is undone or is stopped (§11.6, §20.8), the invite code of a join under way, the record of a restore under way, the app's secrets and their list | the store is deleted from this device (api.md [E1](api.md#e1-opening)) |
+| Device-only: never leaves this device or its backups | device id, store keys, member keys, provider credentials, which for a store that a computer keeps are the store's key pair on that computer and the device's access pair on each other (§12.4, §20.2), and for one at a storage service the device's access pair, a storage setup's own credentials until it finishes, is undone or is stopped (§11.6, §20.8), the invite code of a join under way, the record of a restore under way, the app's secrets and their list | the store is deleted from this device (api.md [E1](api.md#e1-opening)) |
 | Kept for the person: synced by iCloud Keychain to their Apple devices; on Android, kept in this phone's Block Store and given to a phone set up from it | restore code with the store's name, and the S3 key beside it | the person's membership ends (§14.1), or the person forgets the entry (§13.1) |
 | Device-only, for the whole device: belongs to no store | the app's device secrets and their list | the app deletes every device secret (api.md [E11](api.md#e11-keys-and-secrets)) |
 
@@ -17749,6 +18085,7 @@ mutation, never throttling.
 | Dropbox | `server_modified`, never `client_modified` ([format](https://github.com/dropbox/dropbox-api-spec/blob/main/common.stone)) | `δ = 1 second` | `rev` | its block-based content hash |
 | OneDrive | top-level `lastModifiedDateTime` for publication and replacement, never the client's `fileSystemInfo` times ([driveItem](https://learn.microsoft.com/en-us/graph/api/resources/driveitem?view=graph-rest-1.0)) | the returned `DateTimeOffset` precision: `δ = 10^(-p) seconds` for `p` returned fraction digits; none means 1 second, three means 1 ms | `eTag` | SHA-1 or QuickXorHash |
 | The keeping computer | its own clock, read by coven as it publishes the object and kept in the object's file | `δ = 1 nanosecond` | an id coven makes for each publication and replacement | none |
+| A storage service | its own clock, read in the step that records the object at its path, never the supplier's | `δ = 1 nanosecond` | an id that the service makes for each publication and replacement | none |
 | CloudKit | the server's creation or modification date ([types](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/Types.html)) | `δ = 1 millisecond`, the unit of CloudKit's date representation | `recordChangeTag` | none |
 
 Notes:
@@ -17940,6 +18277,65 @@ ends. An end that offers less, or no raw key, is refused in the handshake.
 | `PermissionDenied` | the request isn't this device's to make (§20.2) |
 | `Protocol` | the other end broke the protocol |
 
+### E.14 A storage service
+
+The rules are §20.11's, and the messages [format.md
+D16](format.md#d16-the-requests-to-a-storage-service)'s. This appendix has what
+the service asks of its supplier, and what its answers become on a device.
+
+**The supplier's requests.** The supplier has an S3 interface and keeps versions.
+Each request has its signature in its URL, a *link*:
+
+| For | Request | The link also signs |
+|---|---|---|
+| beginning an upload | POST `?uploads` | |
+| a part, sent by the device | PUT `?partNumber&uploadId` | `content-length` and `x-amz-checksum-sha256` |
+| the parts that arrived | GET `?uploadId`, page by page | |
+| completing an upload | POST `?uploadId` | |
+| an object whose completion lost its answer | HEAD | |
+| a read, sent by the device | GET `?versionId` | `range` |
+| a file of up to 64 KiB, which came to the service | PUT | |
+| a read of such a file | GET `?versionId` | |
+| removing what is under a name | GET `?uploads&prefix` and `?versions&prefix`, then a DELETE for each | |
+
+Parts are of 8 MiB, and of the next multiple of 8 MiB that gives an object of
+more than 80 GB no more than 10,000 parts.
+
+**What a device hears.**
+
+| The service answers | Failure |
+|---|---|
+| `Stopped` | `Stopped`; the device records the stop (§14.1) |
+| `NotAdmitted` | `NotAdmitted` |
+| `InviteEnded` | `InviteEnded` |
+| `NotAllowed` | `PermissionDenied` |
+| `NoLibrary` | `ContainerNotFound` |
+| `LibraryExists` | `StoreExists` |
+| `Permit` | `PermitRefused`, with the reason |
+| `ClockSkew`, again after one correction | `ClockSkew` |
+| `Malformed`, `NotProven` | `Refused` |
+| `Full` | `StorageFull`, naming what is full, its bound and what is used |
+| `Limited` | `RateLimited` |
+| `Unavailable`, a server error of what stands before the service, or a supplier's refusal of a link | `Network` |
+| `AlreadyExists`, `Conflict`, `NotFound`, `InvalidRange`, `SessionExpired`, `InvalidPart` | the failure of that name |
+
+`Unavailable` can come after the supplier did the work, as `Network` can with
+each provider, and a claim or an upload then settles as after a lost reply
+(§5.1).
+
+**The suites on a deployed service.** Coven's tests run each storage suite on
+the service's rules in memory. The ignored `service_live` tests of
+`coven-storage` run them on a service that is deployed, with its own supplier:
+
+- Put the service's address and the private half of its permit pair, as 64
+  hexadecimal digits, in an env file as
+  `COVEN_LIVE_SERVICE_{ADDRESS,PERMIT_KEY}`.
+- Run `COVEN_LIVE_SERVICE_ENV=<file> cargo test -p coven-storage service_live --
+  --ignored --nocapture`.
+
+Each test makes a store of its own. It deletes the store's objects when it
+passes, and the service keeps the empty store.
+
 ---
 
 ## Appendix F. Crates and conventions
@@ -17959,7 +18355,7 @@ Coven is a Cargo workspace. Each crate owns one part of this document:
 | `sqlive-compose-macros` | the `fragment!`, `read!`, `write!` and `choice!` macros, each of which includes the Rust the compiler wrote for its call, and `records!`, which includes the crate's records macro | [sqlive-compose](../crates/sqlive-compose/SPEC.md) §10 |
 | `sqlive-compose` | an app's reads and writes written as SQL fragments and spreads, and the compiler that an app's build script runs: it composes each read and write into one statement, writes each fragment that reads no input as a view of the app's schema, checks each statement against the schema through sqlive-reads' schema probe, builds each read's footprint, writes the types of its parameters and rows and the records its calls declare, and reports each call it compiled with its name, location, SQL and the tables its own SQL reads | [sqlive-compose](../crates/sqlive-compose/SPEC.md) |
 | `coven-foundation` | the clock, the id source, atomic file writes, the store's directory, its lock and the storage folder in it, watching the device's network, reporting a panic in coven's work to the app's bug sink, and a runtime shutting down into a value | §6.7, §7, §10, §19.3, api.md E1, E15 |
-| `coven-crypto` | ciphers, sealed boxes, derived keys, file keys, member keys and their custody, the key pair of a computer that keeps a store, the access pair of a device that connects to it, and the statements that each signs | §12, §13.2, §14.2 |
+| `coven-crypto` | ciphers, sealed boxes, derived keys, file keys, member keys and their custody, the key pair of a computer that keeps a store, the access pair of a device that connects to it or to a storage service, the statements that each signs, a service's permits and the signed links of an S3 bucket | §12, §13.2, §14.2, §20.11 |
 | `coven-merge` | timestamps, the merged state, the removal rules and lost values, as functions with no I/O | §7, §8, §15 |
 | `coven-format` | the bytes in storage: slots, inner writes, snapshots, file headers and chunks, encoded, decoded and checked, using merge's and crypto's types | format.md |
 | `coven-kept-objects` | the objects in the storage folder of the computer that keeps a store: each file's record or description, making objects from the store's own files, reading them, and what is wrong with the person's originals | §20.3, Appendix E.13 |
@@ -17970,6 +18366,7 @@ Coven is a Cargo workspace. Each crate owns one part of this document:
 | `coven-database-owners` | the database's handle, the SQL a write and a read run in, and live queries | §4, §9 |
 | `coven-database` | the one crate that code outside the database depends on: it re-exports the four crates above | §4 |
 | `coven-storage` | each provider, and the operations coven needs from it, including upload sessions; and the server with which a computer that keeps a store serves them, which asks `coven-sync` through the trait `ComputerAccess` whom history lets in | §20, Appendix E |
+| `coven-service` | the rules of a storage service: whom it lets in, what is at each path, what a store may store and ask, the links to the storage supplier, and the messages between it and a device. It uses no network, clock or storage of its own: the program that runs it gives these through the trait `Host`. It also builds for WebAssembly | §14.2, §20.11, format.md D16 |
 | `coven-sync-base` | what the parts of sync share: errors, pending records and retry waits, the sync status, what an operation waits for, bytes kept from storage, and the writing of sealed objects | §5, §6, §10, §11, §19 |
 | `coven-sync-files` | file transfers, pins, the cache and uploads | §17 |
 | `coven-sync-objects` | reading slots, floors and snapshots, and the history the sequence's admin entries make | §5, §12, §13, §16 |
@@ -19106,6 +19503,11 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A device that replaced its member's pair and lost the reply is let in by the pair it kept, and its old pair records no stop | `replacing_device_keeps_its_way_in` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §12.3 |
 | *Body.* In each history, the device that keeps the store is stopped by its member's new keys or not at all, and its member is active | `keeper_never_removed` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §10.1 |
 | *Body.* A device that the computer tells of its stop reports nothing false of its own operations; ending one with an open claim as one of which nothing landed can be false | `told_outcome_true`, `stopped_for_open_claim_is_false` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §14.1 |
+| *Body.* A storage service's roster is the one that the entries of the created slots give, each applied once and in order, whichever requests arrive late or twice | `roster_is_history` | `proofs/sequence/CovenSequence/ServiceAccess.lean` | §14.2 |
+| A slot that a device read at a storage service keeps its entry in that history after it is deleted | `what_was_read_is_in_the_log` | `proofs/sequence/CovenSequence/ServiceAccess.lean` | §14.2 |
+| *Body.* Creating a slot wherever the path is empty lets a late copy of a deleted slot's request make a demoted member an admin again | `late_copy_makes_an_admin_again` | `proofs/sequence/CovenSequence/ServiceAccess.lean` | §14.2 |
+| *Body.* The step that creates a removal's slot stops the removed device | `removal_stops_at_once` | `proofs/sequence/CovenSequence/ServiceAccess.lean` | §14.2 |
+| *Body.* A device that replaces its member's keys, and signs with the old pair and the new one, is in before and after the replacement's slot | `both_pairs_keep_the_way_in` | `proofs/sequence/CovenSequence/ServiceAccess.lean` | §12.3 |
 | Writes after a removal, a registration of another installation in the device's place, or a key replacement or recovery are refused with rows unchanged and no new unique-value or owner claim, while the claim number is recorded | `cutoff` | `proofs/sequence/CovenSequence/Cutoff.lean` | §14.1 |
 | *Body.* A device that claims slot n+1 only after applying 1 to n, and sends only while its ledger counts it, never has a write of its own refused by its own cut-off: applying the entry that removes it, replaces it, removes its member or replaces the member's key it wrote under stops it | `cut_counts_false`, `own_writes_never_refused` | `proofs/sequence/CovenSequence/Cutoff.lean` | §14.1, §19.1 |
 | Circle permission is judged at the authored applied prefix; landing still checks store membership, device removal and key generation | `write_permission_at_authored_prefix` | `proofs/sequence/CovenSequence/Authorship.lean` | §15.6, §15.8 |
@@ -19558,7 +19960,7 @@ recorded, comes before them all.
 | the last pass failed with `ComputerNotReached` | the keeping computer not reached, with what is unsent |
 | the last pass, or a record, failed with `Authentication` | signed out |
 | ... with `PermissionDenied`, `AccessNotGranted`, `AnotherStore` or `NotAdmitted` | no access to storage |
-| ... with `QuotaExceeded` | storage full |
+| ... with `QuotaExceeded` or `StorageFull` | storage full |
 | ... with `ContainerNotFound` | storage folder missing |
 | ... with `ClockSkew` | clock wrong |
 | ... with `Bug`, coven's own, whose work retries | failed |
@@ -19632,12 +20034,14 @@ pass's failure, kept for its retry.
 | `StorageFailure::ComputerUnavailable` | the computer that keeps the store can't judge the device now, or its folder failed the request; it says nothing of the device | §14.2, E.13 |
 | `StorageFailure::Original(OriginalProblem)` | the computer that keeps the store makes the object from its person's original, which is missing, changed or unreadable, or which the system refuses coven | §20.3 |
 | `StorageFailure::AnotherStore` | the computer with this key serves another store | §20.2, E.13 |
-| `StorageFailure::Stopped(ComputerStop)` | the computer that keeps the store says that history stopped this device, with the kind and the slot; the device records it and stops for good | §14.1, §14.2 |
-| `StorageFailure::NotAdmitted { ended }` | the history of the computer that keeps the store has no admission of this device; `ended` says that the invite or the pairing has ended too | §13.2, §14.2 |
-| `StorageFailure::InviteEnded` | a first join request comes to the computer that keeps the store after the invite or the pairing ended or expired | §13.2 |
+| `StorageFailure::Stopped(KeeperStop)` | the computer or the storage service that keeps the store says that history stopped this device, with the kind and the slot; the device records it and stops for good | §14.1, §14.2 |
+| `StorageFailure::NotAdmitted { ended }` | the history of the computer that keeps the store, or the roster of the storage service that does, has no admission of this device; `ended` says that the invite or the pairing has ended too | §13.2, §14.2 |
+| `StorageFailure::InviteEnded` | a first join request comes to the computer or the storage service that keeps the store after the invite or the pairing ended or expired | §13.2 |
+| `StorageFailure::StorageFull(StorageFull)` | the storage service has no room for the object: the store's amount is used up or has ended, or a bound of its own is reached; it names what is full, its bytes and what is used | §17.4, §20.11 |
+| `StorageFailure::PermitRefused(PermitRefusal)` | the storage service doesn't take a permit: whoever runs the service didn't sign it, it names another store, or the store has a later one | §20.11 |
 | `ServingError`, `NotServing` | the app starts serving on a device that doesn't keep the store, or the server can't start, saying why | §20.2, api.md E5 |
 | `StorageFailure::ProviderUnavailable` | CloudKit on a platform other than Apple's, or on an Apple OS version without zone sharing | §20.2, E.1 |
-| `ContainerNotFound` | CloudKit's zone is missing, or the storage folder of a store that this computer keeps | §20.3, E.1, E.13 |
+| `ContainerNotFound` | CloudKit's zone is missing, or the storage folder of a store that this computer keeps, or the storage service keeps no such store | §20.3, E.1, E.13, E.14 |
 | `StorageFailure::OwnLocationRequired` | at first setup, the location of a store that needs its own (a Dropbox shared folder, a OneDrive folder, or an S3 bucket) holds anything besides the store's own folder and the location marker, or the marker `coven-location` names another store; on reconnecting, restoring or joining, the marker is missing, malformed or names another store | §20.3 |
 | `InvalidConfiguration` | an S3 location contradicts its host, or has an unknown host outside setup; CloudKit in a Mac program without the iCloud entitlement | §20.2, §20.7, E.3 |
 | `StorageCheckError::S3VersioningUnsupported` | a versioned bucket without a versioned certification | §20.7, E.9 |

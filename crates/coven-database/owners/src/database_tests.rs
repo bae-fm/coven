@@ -506,6 +506,7 @@ async fn a_panicking_claim_releases_the_writer(work: ClaimWork) {
     let claim = db
         .begin_claim(coven_database_domains::ClaimWork::Writes(1), |_| {
             Ok::<_, coven_database_base::DbError>(coven_database_domains::ClaimAttempt {
+                membership: None,
                 path: coven_format::path::ObjectPath::slot(
                     crate::test_support::store_id(),
                     1u64.try_into().unwrap(),

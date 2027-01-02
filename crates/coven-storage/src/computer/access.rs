@@ -3,72 +3,9 @@
 //! store's history: this crate knows no member.
 
 use super::AddressList;
-use crate::{ObjectPath, StorageError};
-use coven_crypto::{AccessKey, AccessStatement, CodeStatement};
-use coven_foundation::id_source::{DeviceId, MemberId, StoreId};
-
-/// Why the store's history stopped a device for good (§14.1), as the computer
-/// that keeps the store tells that device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ComputerStop {
-    /// What stopped the device.
-    pub kind: ComputerStopKind,
-    /// The slot whose entry stopped it.
-    pub slot: std::num::NonZeroU64,
-}
-
-/// What stopped a device for good (§14.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum ComputerStopKind {
-    /// An admin removed the device.
-    DeviceRemoved,
-    /// The device's member was removed, or left.
-    MemberRemoved,
-    /// Another registration took the device's place.
-    DeviceReplaced,
-    /// The member's keys were replaced with a pair that signed no statement
-    /// this device showed.
-    MemberKeysReplaced {
-        /// The member.
-        member: MemberId,
-    },
-}
-
-/// What the store's applied history says of the device that a statement
-/// names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Standing {
-    /// An active device of an active member, whose current pair signed the
-    /// statement.
-    Inside,
-    /// Stopped for good.
-    Stopped(ComputerStop),
-    /// The history has no such device, or doesn't bind the pair to its member.
-    Unknown,
-}
-
-/// What the store's applied history says of a code's statement.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CodeStanding {
-    /// A device in the store made the code.
-    Made,
-    /// The device that made the code, or its member, is gone for good.
-    MakerGone,
-    /// The history binds no such pair to the member the statement names.
-    Unknown,
-}
-
-/// What a request does to the object at a path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ObjectChange {
-    /// Create it once, in one request or in parts.
-    Create,
-    /// Replace it.
-    Replace,
-    /// Delete it, or end an unfinished upload.
-    Delete,
-}
+use crate::{CodeStanding, KeeperStop, ObjectChange, ObjectPath, Standing, StorageError};
+use coven_crypto::{AccessKey, AccessStatement, CodeStatement, Keeper};
+use coven_foundation::id_source::{DeviceId, StoreId};
 
 /// How far this computer read the store's history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,23 +48,27 @@ pub trait ComputerAccess: Send + Sync {
     async fn changed(&self, since: u64);
 }
 
-/// What a device tells the computer that keeps its store, and where it keeps
-/// what the computer answers of it.
+/// What a device tells the computer or the storage service that keeps its store,
+/// and where it keeps what that one answers of it.
 #[async_trait::async_trait]
 pub trait Introduction: Send + Sync {
     /// The store the device wants.
     fn store(&self) -> StoreId;
-    /// The device's statements for its access key: the one that its member's
+    /// The device's statements to `keeper` for its access key: the one that its member's
     /// current pair signs, then the one of a pair whose replacement of the
     /// current one has no known end (§12.3).
-    async fn statements(&self, access: &AccessKey) -> Result<Vec<AccessStatement>, StorageError>;
+    async fn statements(
+        &self,
+        keeper: Keeper<'_>,
+        access: &AccessKey,
+    ) -> Result<Vec<AccessStatement>, StorageError>;
     /// The statement of the invite's or the pairing's code by which the
     /// device joins, until it is in the store.
     fn code(&self) -> Option<CodeStatement>;
-    /// The computer answered that the store's history has stopped this
+    /// The store's keeper answered that the store's history has stopped this
     /// device. The device records it before the request that met the answer
     /// returns.
-    async fn stopped(&self, stop: ComputerStop) -> Result<(), StorageError>;
+    async fn stopped(&self, stop: KeeperStop) -> Result<(), StorageError>;
     /// The computer told its address list, as it does on each connection and
     /// with each change. An earlier one can come after a later one, and the
     /// device keeps the latest ([`AddressList::replaces`]).

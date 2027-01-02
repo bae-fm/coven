@@ -3,7 +3,7 @@ use coven_database::test_utils::BUILD;
 use coven_database::{DownloadId, WriteCutoff};
 use coven_foundation::files::OriginalProblem;
 use coven_merge::slot;
-use coven_storage::{ComputerStop, ComputerStopKind, OAuthAccess, RetainedAccessReason};
+use coven_storage::{KeeperStop, KeeperStopKind, OAuthAccess, RetainedAccessReason};
 use std::num::NonZeroU64;
 
 #[test]
@@ -314,8 +314,8 @@ fn storage_pending_retry_distinguishes_transient_failures_from_app_actions() {
                 StorageFailure::AccessNotGranted { required: OAuthAccess::OneDrive },
                 StorageFailure::DropboxAppFolderNotShareable,
                 StorageFailure::AnotherStore,
-                StorageFailure::Stopped(ComputerStop {
-                    kind: ComputerStopKind::DeviceRemoved,
+                StorageFailure::Stopped(KeeperStop {
+                    kind: KeeperStopKind::DeviceRemoved,
                     slot: NonZeroU64::MIN,
                 }),
                 StorageFailure::NotAdmitted { ended: false },

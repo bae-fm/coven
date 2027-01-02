@@ -3,7 +3,7 @@
 use super::{
     http_client::HttpClient, oauth_folders::OAuthFolders, AccountWatch, DropboxName, DropboxShare,
     DropboxShareJob, DropboxSharedFolder, DropboxStorage, OAuthSession, OneDriveStorage,
-    OwnComputerStorage, S3Storage, StorageFolder,
+    OwnComputerStorage, S3Storage, StorageFolder, StorageServiceClient,
 };
 use crate::{
     ComputerClient, ComputerDialer, ProviderAuth, ProviderOps, S3Credentials, S3DetectionRun,
@@ -308,6 +308,17 @@ impl ProviderConnector {
                 let session = session(tokens, custody)?;
                 Arc::new(OneDriveStorage::new(config, session, self.ids.clone())?)
             }
+            (
+                StorageConfig::StorageService { address },
+                ProviderAuth::StorageService { access, introduction },
+            ) => Arc::new(StorageServiceClient::new(
+                address.clone(),
+                access,
+                introduction,
+                http.clone(),
+                self.clock.clone(),
+                self.ids.clone(),
+            )),
             (StorageConfig::CloudKit { .. }, ProviderAuth::CloudKit) => {
                 #[cfg(target_vendor = "apple")]
                 {

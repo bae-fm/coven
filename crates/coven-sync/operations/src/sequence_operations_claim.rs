@@ -9,6 +9,7 @@ use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{ClaimAttempt, ClaimSettlement, ClaimWork, OperationId, OperationRecord};
 use coven_format::{
     admin::StoreChange,
+    membership::MembershipChange,
     sealed_slot::{BoxPlace, SlotKind, SlotObjectPrefix},
     sequence::{Purpose, SlotFrame, SlotHeader},
 };
@@ -131,6 +132,10 @@ impl Operations {
         let author = member.clone();
         let device = self.device;
         let after = session.through();
+        let membership = match &frame {
+            SlotFrame::Admin(change) => MembershipChange::of(change),
+            _ => None,
+        };
         let seal = move |claim| {
             let bytes = slot_object::seal_bounded(
                 &path,
@@ -144,7 +149,7 @@ impl Operations {
                 &held,
                 &author,
             )?;
-            Ok::<_, SyncError>(ClaimAttempt { path, bytes: Cursor::new(bytes) })
+            Ok::<_, SyncError>(ClaimAttempt { membership, path, bytes: Cursor::new(bytes) })
         };
         if let Some(claim) = self.database.current_claim().await? {
             self.database.retry_claim(seal(claim.number)?).await?;

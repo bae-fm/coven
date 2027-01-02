@@ -45,13 +45,41 @@ rust_library(
             "test-utils",
         ],
         "//bazel/config:android_arm64_no_features": [],
+        "//bazel/config:storage_service": [],
         "//conditions:default": [],
     }),
-    deps = [
-        "//crates/coven-foundation:coven-foundation",
-        "@crates//:rusqlite-0.42.0",
-        "@crates//:thiserror-2.0.21",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven-foundation:coven-foundation",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:thiserror-2.0.21",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven-foundation:coven-foundation",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:thiserror-2.0.21",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "//crates/coven-foundation:coven-foundation",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:thiserror-2.0.21",
+        ],
+        "//bazel/config:android_arm64": [
+            "//crates/coven-foundation:coven-foundation",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:thiserror-2.0.21",
+        ],
+        "//bazel/config:android_arm64_no_features": [
+            "//crates/coven-foundation:coven-foundation",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:thiserror-2.0.21",
+        ],
+        "//bazel/config:storage_service": [
+            "//crates/coven-foundation:coven-foundation",
+            "@crates//:thiserror-2.0.21",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",

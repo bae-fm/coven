@@ -75,6 +75,7 @@ impl PublicationGate for NoPublications {
 
 /// One provider connection's sequence owner and loop.
 struct Live {
+    storage: Arc<StorageConnection>,
     sync: Arc<SequenceSync>,
     sync_loop: SyncLoop,
 }
@@ -348,8 +349,8 @@ impl StorageConnections {
         storage: Arc<StorageConnection>,
     ) -> Result<(), SyncError> {
         let sync = self.sequence(storage.clone(), live).await?;
-        self.files.set_storage(Some(storage), std::future::ready(Ok(()))).await?;
-        self.activate(live, sync, false).await
+        self.files.set_storage(Some(storage.clone()), std::future::ready(Ok(()))).await?;
+        self.activate(live, storage, sync, false).await
     }
 
     /// Compose a candidate without replacing the committed connection.
@@ -386,13 +387,14 @@ impl StorageConnections {
     async fn activate(
         &self,
         live: &mut ConnectionState,
+        storage: Arc<StorageConnection>,
         sync: Arc<SequenceSync>,
         start: bool,
     ) -> Result<(), SyncError> {
         let sync_loop = SyncLoop::new(sync.clone(), self.codes.clone());
         let started = if start { sync_loop.start().await } else { Ok(()) };
         *lock_unpoisoned(&self.control) = Some(sync_loop.clone());
-        *live = ConnectionState::Active(Live { sync, sync_loop });
+        *live = ConnectionState::Active(Live { storage, sync, sync_loop });
         started
     }
 
@@ -735,6 +737,8 @@ mod setup_oauth;
 mod serving;
 #[path = "storage_setup_own_computer.rs"]
 mod setup_own_computer;
+#[path = "storage_setup_service.rs"]
+mod setup_service;
 
 #[path = "storage_setup_step.rs"]
 mod setup_step;
@@ -788,8 +792,8 @@ pub(crate) async fn record_reached(
 }
 
 /// How this member reaches storage over `storage` signed in with
-/// `credentials`: the S3 key, the signed-in account, or the computer that
-/// keeps the store (§20.2).
+/// `credentials`: the S3 key, the signed-in account, or the computer or the
+/// storage service that keeps the store (§20.2, §20.11).
 pub async fn member_access(
     credentials: &StorageCredentials,
     storage: &StorageConnection,
@@ -807,6 +811,7 @@ pub async fn member_access(
             };
             coven_format::MemberAccess::KeepingComputer { key }
         }
+        StorageCredentials::StorageService(_) => coven_format::MemberAccess::StorageService,
     })
 }
 

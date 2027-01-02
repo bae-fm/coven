@@ -200,9 +200,10 @@ pub trait Storage: Send + Sync {
         path: &ObjectPath,
         bytes: &[u8],
     ) -> Result<Option<StoredObject>, StorageError> {
-        self.create_reporting(path, bytes, &ByteProgress::unread()).await
+        self.create_reporting(path, bytes, &crate::ObjectNote::Plain, &ByteProgress::unread()).await
     }
-    /// [`Self::create`], telling `sent` how many of the object's bytes the
+    /// [`Self::create`], telling a storage service `note` of the object, and
+    /// telling `sent` how many of the object's bytes the
     /// connection has taken, as it takes them: Dropbox's, OneDrive's and
     /// S3's bodies say as they go, CloudKit's client as the fraction of each
     /// asset sent (§6.7).
@@ -210,6 +211,7 @@ pub trait Storage: Send + Sync {
         &self,
         path: &ObjectPath,
         bytes: &[u8],
+        note: &crate::ObjectNote,
         sent: &ByteProgress,
     ) -> Result<Option<StoredObject>, StorageError>;
     /// Replace the floor only if its observed native revision still matches.
@@ -350,6 +352,15 @@ pub trait Storage: Send + Sync {
         &self,
         path: &ObjectPath,
         total: u64,
+    ) -> Result<UploadSession, StorageError> {
+        self.begin_noted_upload(path, total, &crate::ObjectNote::Plain).await
+    }
+    /// [`Self::begin_upload`], telling a storage service `note` of the object.
+    async fn begin_noted_upload(
+        &self,
+        path: &ObjectPath,
+        total: u64,
+        note: &crate::ObjectNote,
     ) -> Result<UploadSession, StorageError>;
     /// Begin a fresh recorded session after resumption or publication reports
     /// `SessionExpired`. A conflicted S3 session must be aborted first; failed
@@ -364,7 +375,7 @@ pub trait Storage: Send + Sync {
         if matches!(expired.state, crate::session::SessionState::S3Restart { .. }) {
             self.abort_upload(expired).await?;
         }
-        self.begin_upload(expired.path(), expired.total_bytes()).await
+        self.begin_noted_upload(expired.path(), expired.total_bytes(), expired.note()).await
     }
     /// Refresh a recorded session from the provider after interruption.
     /// Persist the returned state even on failure, as with `finish_upload`.

@@ -381,7 +381,7 @@ fn storage_names(failure: StorageFailure) -> Option<Named> {
         PermissionDenied | AccessNotGranted { .. } | AnotherStore | NotAdmitted { .. } => {
             Some(Named::NoAccess)
         }
-        QuotaExceeded => Some(Named::StorageFull),
+        QuotaExceeded | StorageFull(_) => Some(Named::StorageFull),
         ContainerNotFound => Some(Named::FolderMissing),
         ClockSkew => Some(Named::ClockWrong),
         // Its work retries, as a local bug's does, and shows failed meanwhile.
@@ -418,6 +418,7 @@ fn storage_names(failure: StorageFailure) -> Option<Named> {
         | InvalidPart
         | SingleRequestTooLarge { .. }
         | CopyTooLarge { .. }
+        | PermitRefused(_)
         | Encoding
         | File
         | MemberKeysMissing

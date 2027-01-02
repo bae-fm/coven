@@ -18,10 +18,10 @@ pub enum InviteStorage {
         /// The invited member's own key.
         credentials: S3Credentials,
     },
-    /// The computer that keeps the store lets the recipient place a request
-    /// by the statement of the code's maker.
-    OwnComputer {
-        /// The computer to reach.
+    /// The computer or the storage service that keeps the store lets the
+    /// recipient place a request by the statement of the code's maker.
+    Kept {
+        /// Who keeps the store.
         invitation: StorageInvitation,
         /// The member who made the invite.
         maker: MemberId,
@@ -31,19 +31,19 @@ pub enum InviteStorage {
 }
 
 impl InviteStorage {
-    /// Pack the invitation and, on S3, the member's key, or, for a computer
-    /// that keeps the store, its maker's statement (format.md D13), in
+    /// Pack the invitation and, on S3, the member's key, or, for a
+    /// computer or a storage service that keeps the store, its maker's statement (format.md D13), in
     /// zeroizing storage. An invitation without what its provider needs, or
     /// with another provider's, is refused.
     pub fn encode(&self) -> Result<SecretBytes, StorageError> {
         let (invitation, credentials) = match self {
-            Self::Account(invitation) | Self::OwnComputer { invitation, .. } => (invitation, None),
+            Self::Account(invitation) | Self::Kept { invitation, .. } => (invitation, None),
             Self::S3 { invitation, credentials } => (invitation, Some(credentials)),
         };
-        let kept = invitation.location().provider() == CloudProvider::OwnComputer;
-        if kept != matches!(self, Self::OwnComputer { .. }) {
+        let kept = invitation.location().provider().judges_devices();
+        if kept != matches!(self, Self::Kept { .. }) {
             return Err(StorageFailure::InvalidConfiguration.with_source(
-                "an invite to a store that a computer keeps carries its maker's statement; no other invite does",
+                "an invite to a store that a computer or a storage service keeps carries its maker's statement; no other invite does",
             ));
         }
         if (invitation.location().provider() == CloudProvider::S3) != credentials.is_some() {
@@ -67,7 +67,7 @@ impl InviteStorage {
             match self {
                 Self::Account(_) => Ok(()),
                 Self::S3 { credentials, .. } => credentials.pack(out),
-                Self::OwnComputer { maker, signature, .. } => {
+                Self::Kept { maker, signature, .. } => {
                     out.bytes(maker.0.as_bytes())?;
                     out.bytes(signature.as_bytes())
                 }
@@ -86,7 +86,7 @@ impl InviteStorage {
             CloudProvider::Dropbox | CloudProvider::OneDrive | CloudProvider::CloudKit => {
                 Self::Account(invitation)
             }
-            CloudProvider::OwnComputer => Self::OwnComputer {
+            CloudProvider::OwnComputer | CloudProvider::StorageService => Self::Kept {
                 invitation,
                 maker: MemberId(uuid::Uuid::from_bytes(input.bytes()?)),
                 signature: Signature::from_bytes(input.bytes()?),

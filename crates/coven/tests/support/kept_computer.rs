@@ -1,16 +1,10 @@
 //! Ana's computer, which keeps the Household store, for tests of a store that
 //! a computer keeps.
 
-use crate::photo_rows::with_photos;
+use crate::photo_storage::builder;
 use coven::*;
 use coven_builder::test_support::*;
 use tokio::sync::OnceCell;
-
-/// What opens a store with a table of photos, on the storage its location
-/// names.
-pub(crate) fn builder(app: &Coven) -> CovenBuilder {
-    with_photos(app.builder())
-}
 
 /// Ana's computer, which keeps the Household store.
 pub(crate) struct Computer {
@@ -61,22 +55,4 @@ impl Computer {
     pub(crate) async fn open(&self) -> CovenHandle {
         builder(&self.app).open(self.directory.id(), |_| ()).await.unwrap()
     }
-}
-
-/// The photo `id` as the store's storage has it, read with no copy of it in
-/// the cache.
-pub(crate) async fn read_from_storage(handle: &CovenHandle, id: &'static str) -> Vec<u8> {
-    let file: FileId = handle
-        .read(move |sql| {
-            Ok::<_, CovenError>(sql.query_row(
-                "SELECT file FROM photos WHERE id=?1",
-                [id],
-                |row| row.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
-    handle.evict_file(file).await.unwrap();
-    let file = handle.file_ref(file).await.unwrap();
-    handle.read_file(&file, &FileLease::for_test().await).await.unwrap()
 }

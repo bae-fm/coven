@@ -19,7 +19,7 @@ This document gives every byte coven writes to storage, and every code a person
 carries. [coven.md](coven.md) says what each object is for; this document says
 exactly how it is laid out.
 
-**How to read references.** A section sign (§) refers to coven.md. D1 to D15 are
+**How to read references.** A section sign (§) refers to coven.md. D1 to D16 are
 this document's sections; the code, api.md and coven.md cite them by those
 numbers, so the numbers never change. They are not coven.md's Appendix D, whose
 parts are written with a dot (D.1 to D.6) and always as "Appendix D".
@@ -77,6 +77,7 @@ spaces only separate fields for reading. Example times are UTC.
 - [D13 Codes](#d13-codes)
 - [D14 What the fixtures pin](#d14-what-the-fixtures-pin)
 - [D15 The connection to a keeping computer](#d15-the-connection-to-a-keeping-computer)
+- [D16 The requests to a storage service](#d16-the-requests-to-a-storage-service)
 - [What's proved](#whats-proved)
 
 ---
@@ -276,7 +277,7 @@ reads.
 | `Unique` | `terms:[text] \| predicate:Option<text>` | Nonempty terms. Each term is a column or an expression, as written. Terms and predicates use `text`, not `name`. |
 | `ColumnValue` | `value:Value \| parents:map<ForeignKey, Parent>` | A cell's value, and the parent each reference through it names. |
 | `MemberKeys` | `signing:SigningKey \| sealing:SealingKey` | A member's public pair, independent of `MemberId`. |
-| `MemberAccess` | `0 \| account:text`, `1 \| access_key_id:text`, or `2 \| key:32 bytes` | A provider account, the public id of an S3 key made in the provider's console, or the Ed25519 public key of the computer that keeps the store. Each text at most 1,024 UTF-8 bytes. |
+| `MemberAccess` | `0 \| account:text`, `1 \| access_key_id:text`, `2 \| key:32 bytes`, or `3` | A provider account, the public id of an S3 key made in the provider's console, the Ed25519 public key of the computer that keeps the store, or the storage service that keeps it, whose address the store's location has. Each text at most 1,024 UTF-8 bytes. |
 
 ### Examples
 
@@ -1043,6 +1044,10 @@ entry keeps the store ([coven.md §10.1](coven.md#101-who-may-do-what)).
   device keeps the store.
 - An add-device whose `replaces` names the device that keeps the store, without
   `keeps`, is refused.
+
+**A store that a storage service keeps.** When Set up storage's `access` is the
+service, every member has that same access. Each entry of another kind of access
+is refused.
 
 **Invite shares** record the provider account an invite shares the store with
 (§13.2).
@@ -2490,6 +2495,10 @@ the string's length, 8, then the number.
 | `coven/computer-access/v1` | a device's statement to the computer that keeps the store | D15 |
 | `coven/computer-code/v1` | the statement of an invite's or a pairing's code | D15 |
 | `coven/computer-keeper/v1` | the keeper proof | D15 |
+| `coven/service-access/v1` | a device's statement to the storage service that keeps the store | D16 |
+| `coven/service-code/v1` | the statement of an invite's or a pairing's code to that service | D16 |
+| `coven/service-request/v1` | a request to a storage service | D16 |
+| `coven/storage-permit/v1` | the permit of a store at a storage service | D16 |
 
 ### Derived keys
 
@@ -2932,6 +2941,7 @@ more byte says whether a key follows.
 | 2 | OneDrive | `drive_id:text \| folder_id:text \| account_label:Option<text>` |
 | 3 | CloudKit | `container:text \| owner:text \| zone:text` |
 | 4 | A computer that keeps the store | `key:32 bytes \| addresses:Option<AddressList>`: the computer's Ed25519 public key, and its address list once it has served the store |
+| 5 | A storage service that keeps the store | `address:text`: the service's address |
 
 - `endpoint` is the URL as it serializes itself: `https://s3.example.net/`, with
   its slash. A reader refuses any other spelling, so a location has one
@@ -2940,6 +2950,11 @@ more byte says whether a key follows.
   for custom settings (Appendix E.3). The names are 0 AWS, 1 GCS, 2 R2,
   3 RustFS, 4 SeaweedFS, 5 Ceph RGW and 6 Versity Gateway.
 - A reader refuses a `key` that is no Ed25519 public key.
+- A service's `address` is `https://` with a host and, where it isn't 443, a port,
+  such as `https://cloud.example.net`. It has no path and no slash at its end.
+  `http://127.0.0.1` with a port is an address too, for a service on the same
+  device, which tests use. A reader refuses any other spelling, since each
+  signature to the service names the address.
 - `AddressList` is `number:u64 | complete:u8 | name:text |
   external:Option<Address> | count:u8 | local`: the list's number, whether it is
   the full one of that number (1) or has some left out (0), the computer's name,
@@ -2988,13 +3003,13 @@ bytes.
 
 **After the location** comes what the code's provider needs, and nothing else.
 
-| Code | S3 | Dropbox | OneDrive | CloudKit | A computer that keeps the store |
+| Code | S3 | Dropbox | OneDrive | CloudKit | A computer or a storage service that keeps the store |
 | --- | --- | --- | --- | --- | --- |
 | restore | `s3_key:Option<S3Key>` | nothing | nothing | nothing | `0` |
 | invite | `s3_key:S3Key` | `shared_with:SharedWith` | `share_token:Option<text> \| shared_with:SharedWith` | `share_url:text` | `maker:MemberId \| signature:64 bytes` |
 | pairing | `s3_key:Option<S3Key>` | nothing | nothing | nothing | `1 \| signature:64 bytes` |
 
-`signature` is the maker's signature of the code's statement (D15), which covers
+`signature` is the maker's signature of the code's statement (D15, D16), which covers
 the code's other fields: for an invite `invite`, `inviting_writer` and
 `expires_at` with `maker`, and for a pairing `pairing`, `showing`, `expires_at`
 and `member`.
@@ -3230,6 +3245,133 @@ Each is an Ed25519 signature over a context (D11), which starts with the label.
   checks it against each pair that history has bound to that member, since the
   maker may have replaced theirs after making the code.
 - The keeper proof is the `keeps` field of an add-device entry (D6).
+
+---
+
+## D16 The requests to a storage service
+
+A device of a store that a storage service keeps sends each request on its own,
+over HTTPS ([coven.md §20.11](coven.md#2011-a-storage-service)). A test in
+`coven-service` pins the text of the messages.
+
+### One request
+
+A device sends `POST <address>/stores/<store id>`. The body is:
+
+```
+access key:32 bytes | signature:64 bytes | length:u32 | message | bytes
+```
+
+- `message` is JSON, as UTF-8, of `length` bytes and at most 64 KiB. Then come the
+  `bytes` of an object, at most 64 KiB, in a request that sends them.
+- The access key signs a context (D11): the label `coven/service-request/v1`, the
+  address, the store's 16 bytes, and the SHA-256 of what follows the signature. So
+  nobody can send the request to another service or for another store.
+
+The service answers each request with the status 200 and the body
+`length:u32 | reply | bytes`. Another status comes from what stands before the
+service, and means what it does at each provider (§6.7).
+
+*Example.* Ana's phone asks what is at Household's slot 41. Her two statements and
+the code's are left out here:
+
+```
+{"time":1798848000,"statements":[…],"code":null,"request":{"Status":{"path":"5d0c8e2a-7b1f-4c3e-9a64-0f2d8b71c3e5/seq/41"}}}
+```
+
+### The message
+
+| Field | What it says |
+| --- | --- |
+| `time` | the Unix second at which the device sends it, by the service's clock as far as the device knows it. The service refuses one more than 300 seconds off |
+| `statements` | at most two statements of who asks, as in D15 |
+| `code` | the statement of the code by which the device joins, or null |
+| `request` | one of the requests below |
+
+A message names its variants and fields as D15's do, and a reader refuses a field
+that it doesn't know.
+
+| Request | Reply |
+| --- | --- |
+| `Make` with `permit` | `Done`: the library is there, and the device that asked founded it |
+| `Present` with `permit` | `Done`. It needs no statement |
+| `"Amount"` | `Amount` with `amount`, `ends_at` and `used` |
+| `Create` with `path` and `note`, then the object's bytes | `Created` with the stored object |
+| `Replace` with `path` and `revision`, then the bytes | `Done` |
+| `Status` with `path` | `Status` with the stored object, or null |
+| `Read` with `path` and `range`, two offsets or null | `Reading` with the stored object, then the bytes; or `ReadAt` with `object`, `url` and `range`, the bytes that the link gives |
+| `List` with `prefix` and `after`, the last path so far or null | `Listed` with a page of `objects`, by path, and `more` when another page follows |
+| `Delete` with `path` | `Done` |
+| `BeginUpload` with `upload` and `note` | `Done` |
+| `ResumeUpload` with an upload | `Resumed` with `"Published"`, or `Parts` with the numbers of the parts that arrived whole |
+| `SignPart` with `upload`, `number` from 1, and `sha256` in hex | `SendPartTo` with `url` |
+| `FinishUpload` with an upload | `Done` |
+| `DeviceUploads` with `device` | `Uploads` with their ids |
+| `EndUpload` with `device` and `id` | `Done` |
+
+- An *upload* has the object's `path`, an `id` that the device makes, and the
+  `size` in bytes. Its parts are of 8 MiB times the fewest whole number that gives
+  at most 10,000 parts, and the last has the rest.
+- A *stored object* has its `path`, `size`, `stored_at`, `id` and `revision`.
+- A device reads at a `url` with a GET and the header
+  `Range: bytes=<first>-<last>` for the reply's `range`, which the link signs. The
+  range begins where the bytes asked for do. Where it ends before they do, the
+  device asks for the rest with another `Read`. The device sends a part with a PUT,
+  with `Content-Length` and the part's SHA-256 in base64 in
+  `x-amz-checksum-sha256`, which the link signs too.
+
+**A note** is what the device tells of an object that it creates: `"Plain"`,
+`"Bound"` for the file of a bound reference (§17.4), or `Membership` for a slot
+whose entry changes who belongs to the store (§14.2). The change is one of these:
+
+| Change | Fields | The entry (D6) |
+| --- | --- | --- |
+| `AdmitMember` | `member`, `signing`, `admin`, `device` | admit member |
+| `RecoverMember` | `member`, `signing`, `device` | recover member |
+| `RemoveMember` | `member` | remove member |
+| `ChangeRole` | `member`, `admin` | change role |
+| `AddDevice` | `replaces`, a device or null | add device, which registers the device that asks |
+| `RemoveDevice` | `device` | remove device |
+| `ReplaceMemberKeys` | `member`, `signing` | replace member keys |
+
+`signing` is the member's new public signing key. A slot with another entry has
+the note `"Plain"`. The service can't check a note against the entry, which it
+can't read (§3).
+
+**Instead of its reply** each request can hear one of these:
+
+- `Refused`, and the service did nothing: `Malformed`, `NotProven`, `ClockSkew`
+  with the service's time `now`, `NoLibrary`, `LibraryExists`, `Permit` with
+  `NotSigned`, `AnotherLibrary` or `Replaced`, `Stopped` with its `kind` and
+  `slot` (D15), `NotAdmitted` with `ended`, `InviteEnded`, or `NotAllowed`.
+- `Failed`: `AlreadyExists`, `Conflict`, `NotFound`, `InvalidRange`,
+  `SessionExpired`, `InvalidPart`, `Full` with its `limit`, `amount` and `used`,
+  `Limited` with its `limit` and `seconds`, or `Unavailable`.
+
+The `limit` of a `Full` is `Amount`, `Ended`, `BoundFiles` or `SyncObjects`, and
+that of a `Limited` is `Requests` or `Downloads`.
+
+### Signed statements
+
+| Statement | Signed by | Context after the label |
+| --- | --- | --- |
+| who asks, `coven/service-access/v1` | the member's signing key | `store`, the service's address, `member`, `device`, the access key that signs the request |
+| a code, `coven/service-code/v1` | the signing key of the member who made it | `store`, the service's address, `member`, `device`, `invite`, `expires_at` |
+
+They have the fields of D15's statements. The labels differ, so no statement to a
+computer counts at a service.
+
+### A permit
+
+A permit is the lowercase hexadecimal digits of these bytes:
+
+```
+store:uuid | number:u64 | amount:u64 | ends_at:u64 | signature:64 bytes
+```
+
+`amount` is in bytes, and `ends_at` is the Unix second at which the amount ends.
+The signature is of whoever runs the service, over a context with the label
+`coven/storage-permit/v1` and the bytes before it.
 
 ---
 

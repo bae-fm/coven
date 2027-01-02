@@ -502,7 +502,7 @@ fn typical_codes_keep_their_lengths() {
         };
         let key = match &invite_storage {
             InviteStorage::S3 { credentials, .. } => Some(credentials.clone()),
-            InviteStorage::Account(_) | InviteStorage::OwnComputer { .. } => None,
+            InviteStorage::Account(_) | InviteStorage::Kept { .. } => None,
         };
         let keyed = key.map(|key| restore(Some(key)));
         let invite = invite(invite_storage).to_text().unwrap();
@@ -548,7 +548,7 @@ fn codes_for_a_computer_that_keeps_the_store_keep_their_lengths() {
             member_keys: coven_crypto::MemberKeys::generate().unwrap(),
             storage: RestoreStorage::location_only(location.clone()).encode().unwrap(),
         };
-        let invite = invite(InviteStorage::OwnComputer {
+        let invite = invite(InviteStorage::Kept {
             invitation: StorageInvitation::for_account(location.clone()).unwrap(),
             maker,
             signature: signature.clone(),

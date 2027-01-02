@@ -35,7 +35,8 @@ impl<P: ProviderOps + ?Sized> StorageConnection<P> {
             }
             StorageConfig::Dropbox { location: DropboxLocation::AppFolder, .. }
             | StorageConfig::S3 { .. }
-            | StorageConfig::CloudKit { .. } => {}
+            | StorageConfig::CloudKit { .. }
+            | StorageConfig::StorageService { .. } => {}
             // To another device the computer tells its list as the device
             // connects ([`crate::Introduction::told`]).
             StorageConfig::OwnComputer { addresses, .. } => {

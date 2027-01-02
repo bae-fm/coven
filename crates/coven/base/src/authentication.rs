@@ -45,7 +45,8 @@ pub async fn label_location(
         }
         crate::StorageConfig::S3 { .. }
         | crate::StorageConfig::CloudKit { .. }
-        | crate::StorageConfig::OwnComputer { .. } => {}
+        | crate::StorageConfig::OwnComputer { .. }
+        | crate::StorageConfig::StorageService { .. } => {}
     }
     Ok(location)
 }

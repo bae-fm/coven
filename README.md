@@ -9,7 +9,9 @@ coven syncs without the server. Devices exchange end-to-end-encrypted changes
 through storage the user already has (Dropbox, OneDrive, iCloud, or any
 S3-compatible endpoint), and merge them locally. A person can also have their
 own computer keep a store in a folder on its disk and serve it to the other
-devices.
+devices. Whoever makes an app can run a
+[storage service](spec/coven.md#2011-a-storage-service) that keeps stores and
+can read none of them; its rules are the crate `coven-service`.
 
 The data is SQLite. You keep your schema; coven owns the connections and runs
 your queries through them, so it can capture each change with SQLite's

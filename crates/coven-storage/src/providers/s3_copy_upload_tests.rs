@@ -714,7 +714,10 @@ async fn put_and_part_bytes_are_heard_through_the_object(name: S3ProfileName) {
         move |count| heard.lock().unwrap().push(count)
     });
     let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
-    storage.create_reporting(&path, &vec![1; 100 * 1024], &sent).await.unwrap();
+    storage
+        .create_reporting(&path, &vec![1; 100 * 1024], &crate::ObjectNote::Plain, &sent)
+        .await
+        .unwrap();
     assert_eq!(std::mem::take(&mut *heard.lock().unwrap()), [64 * 1024, 100 * 1024], "{profile:?}");
     let path = ObjectPath::file(
         STORE_ID,

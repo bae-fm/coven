@@ -116,6 +116,39 @@ fn an_s3_get_carries_amazons_published_signature() {
     );
 }
 
+/// Amazon's published example of a link to a GET (the example of
+/// "Authenticating Requests: Using Query Parameters").
+#[test]
+fn a_link_to_a_get_has_amazons_published_signature() {
+    let secret = SecretText::new("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into());
+    let key = S3SigningKey {
+        access_key_id: "AKIAIOSFODNN7EXAMPLE",
+        secret: &secret,
+        region: "us-east-1",
+    };
+    let query = sign_s3_link(
+        &key,
+        // 2013-05-24T00:00:00Z
+        UNIX_EPOCH + Duration::from_secs(1_369_353_600),
+        &S3Link {
+            method: "GET",
+            host: "examplebucket.s3.amazonaws.com",
+            path: "/test.txt",
+            query: "",
+            headers: Vec::new(),
+            seconds: 86_400,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        query,
+        "X-Amz-Algorithm=AWS4-HMAC-SHA256\
+         &X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request\
+         &X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host\
+         &X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
+    );
+}
+
 /// Google signs its own extension headers, the content headers and the host,
 /// under its own names.
 #[test]

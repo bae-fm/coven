@@ -176,6 +176,7 @@ RUST_SHA256S = {
     "rustc-1.100.1-x86_64-pc-windows-msvc.tar.xz": "89d7f3846c892f5c025dfbb8b9a0291895cf51c80441b9e9e4a1139b7218ea6c",
     "rustfmt-1.100.1-x86_64-pc-windows-msvc.tar.xz": "da68c5a10f0dab0bdedde5f7772b146b3baf5fdfa2418a61624157a3995eba5f",
     "rust-std-1.100.1-aarch64-linux-android.tar.xz": "d9daf1a486f35c2fa586ec6404c523bdbb45fc5de4bb491a7e5f8c0f6b798e64",
+    "rust-std-1.100.1-wasm32-unknown-unknown.tar.xz": "8021de8ffd8f11cd1f745fc9ea3cb3f48f6f4de453684aea7fd6e6d75c37a1f1",
 }
 
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust", dev_dependency = True)
@@ -314,6 +315,22 @@ rust.repository_set(
         "@platforms//cpu:aarch64",
     ],
     target_triple = "aarch64-linux-android",
+)
+
+# The x86-64 Linux compiler also targets WebAssembly, which a storage service
+# runs as (//bazel:wasm.bzl).
+rust.repository_set(
+    name = "rust_linux_x86_64",
+    target_compatible_with = [
+        "@platforms//os:none",
+        "@platforms//cpu:wasm32",
+    ],
+    target_triple = "wasm32-unknown-unknown",
+)
+
+register_toolchains(
+    "//bazel/platforms:wasm32_cc",
+    dev_dependency = True,
 )
 
 # The Android NDK installed on the machine, which ANDROID_NDK_HOME names. A

@@ -50,6 +50,8 @@ pub use s3_settings::*;
 mod byte_progress;
 mod secret_json;
 pub use byte_progress::ByteProgress;
+mod service_address;
+pub use service_address::{InvalidServiceAddress, ServiceAddress};
 mod session;
 mod settings;
 pub use settings::{record_config, recorded_config, remove_recorded_config};
@@ -67,6 +69,11 @@ pub use computer::*;
 pub use config::*;
 pub use connection::StorageConnection;
 pub use connection_credentials::ConnectionCredentials;
+pub use coven_service::access::{CodeStanding, KeeperStop, KeeperStopKind, ObjectChange, Standing};
+pub use coven_service::protocol::{
+    ObjectNote, PermitRefusal, StorageAmount, StorageFull, StorageLimit,
+};
+pub use coven_service::MembershipChange;
 pub use credentials::*;
 pub use error::*;
 pub use invitation::StorageInvitation;

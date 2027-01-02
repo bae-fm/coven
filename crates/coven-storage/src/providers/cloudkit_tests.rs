@@ -560,7 +560,11 @@ impl Discovery {
         let entry = ObjectPath::slot(store, NonZeroU64::MIN);
         let floor = ObjectPath::floor(store);
         let fixture_request = |path| {
-            PublicationRequest::new(Arc::new(crate::test_utils::UnrestrictedPublications), path)
+            PublicationRequest::new(
+                Arc::new(crate::test_utils::UnrestrictedPublications),
+                path,
+                crate::ObjectNote::Plain,
+            )
         };
         other_zone
             .create(

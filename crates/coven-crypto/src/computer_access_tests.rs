@@ -55,6 +55,41 @@ fn a_code_statement_covers_its_path_and_expiry() {
     }
 }
 
+/// A statement to a storage service names its address, so that it counts at no
+/// other service and at no computer.
+#[test]
+fn a_statement_to_a_service_counts_at_its_address_alone() {
+    let keys = MemberKeys::from_seed(1);
+    let maker = keys.public_keys().signing;
+    let computer = ComputerKeys::generate().unwrap().public();
+    let access = AccessKeys::generate().unwrap().public();
+    let here = Keeper::Service("https://storage.example");
+    let others = [Keeper::Service("https://other.example"), Keeper::Computer(&computer)];
+    let device = AccessStatement::sign(MEMBER, &keys, STORE, here, DEVICE, &access);
+    let code = CodeStatement::sign(&keys, STORE, here, MEMBER, DEVICE, INVITE, 1_800);
+    device.verify(STORE, here, &access).unwrap();
+    code.verify(&maker, STORE, here).unwrap();
+    for other in others {
+        refused(device.verify(STORE, other, &access));
+        refused(code.verify(&maker, STORE, other));
+    }
+}
+
+/// A request's signature covers its service, its store and each byte of it.
+#[test]
+fn a_signed_request_counts_for_what_was_signed() {
+    let keys = AccessKeys::generate().unwrap();
+    let signature = keys.sign_request("https://storage.example", STORE, b"body");
+    let access = keys.public();
+    access.verify_request("https://storage.example", STORE, b"body", &signature).unwrap();
+    refused(access.verify_request("https://other.example", STORE, b"body", &signature));
+    let other = StoreId(Uuid::from_u128(9));
+    refused(access.verify_request("https://storage.example", other, b"body", &signature));
+    refused(access.verify_request("https://storage.example", STORE, b"bodi", &signature));
+    let stranger = AccessKeys::generate().unwrap().public();
+    refused(stranger.verify_request("https://storage.example", STORE, b"body", &signature));
+}
+
 /// The computer's proof names one device of one store.
 #[test]
 fn a_keeper_proof_names_one_device() {

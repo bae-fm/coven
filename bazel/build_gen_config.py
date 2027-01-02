@@ -49,6 +49,13 @@ CONFIGS = [
         ["--workspace"],
         what="cargo clippy --workspace for Android on arm64",
     ),
+    # The server that runs a storage service's rules is WebAssembly.
+    Config(  # noqa: F821
+        "storage_service",
+        ["wasm32-unknown-unknown"],
+        ["-p", "coven-service"],
+        what="cargo check -p coven-service for WebAssembly",
+    ),
 ]
 
 # The build without test code: every library and binary with
@@ -87,6 +94,15 @@ mac_only_test(
 )
 """
     for name in ("coven-builder", "coven-crypto", "coven-foundation", "coven-storage")
+} | {
+    "coven-service": """
+load("//bazel:wasm.bzl", "wasm_build_test")
+
+wasm_build_test(
+    name = "wasm_build",
+    targets = [":coven-service"],
+)
+""",
 }
 
 # Each rust_test keeps its temporary files in memory on Linux, and runs in the

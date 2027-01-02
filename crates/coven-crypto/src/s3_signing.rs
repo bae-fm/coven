@@ -10,8 +10,9 @@
 //! `src/http_request/sign.rs` and `src/sign/v4.rs`) and aws-smithy-http 0.64.1
 //! (`src/label.rs`, `src/query.rs` and `src/urlencode.rs`). Changed for coven:
 //! S3's settings are fixed (paths encoded once and never normalized, the
-//! payload hash sent as a header), Google's signature shares the code, and
-//! query signing, session tokens and streamed payloads are left out.
+//! payload hash sent as a header), Google's signature shares the code, a signed
+//! link (`sign_s3_link`) is Amazon's alone, and session tokens and streamed
+//! payloads are left out.
 
 use crate::SecretText;
 use hmac::{Hmac, KeyInit, Mac};
@@ -134,6 +135,64 @@ pub fn sign_s3_request(
     ])
 }
 
+/// A request that whoever has its link can send until the link ends (§20.11).
+pub struct S3Link<'a> {
+    /// The HTTP method.
+    pub method: &'a str,
+    /// The host, with its port unless that is the scheme's own.
+    pub host: &'a str,
+    /// The path, encoded by `s3_path_encoded`.
+    pub path: &'a str,
+    /// The query, its names and values encoded by `s3_query_encoded`.
+    pub query: &'a str,
+    /// The headers, by lowercase name, without the host, that the request has
+    /// to send with exactly these values.
+    pub headers: Vec<(&'a str, &'a str)>,
+    /// How many seconds after its signing the link ends.
+    pub seconds: u32,
+}
+
+/// The query, `link`'s own included, that makes `link` a signed request: a
+/// request with another method, path, query or value of a header it names is
+/// refused. The body is not in it: a link states a body's content by naming
+/// the header with the content's checksum.
+pub fn sign_s3_link(
+    key: &S3SigningKey<'_>,
+    time: SystemTime,
+    link: &S3Link<'_>,
+) -> Result<String, UnsignableTime> {
+    let date = date_time(time).ok_or(UnsignableTime)?;
+    let mut headers = link.headers.clone();
+    headers.push(("host", link.host));
+    let mut names: Vec<&str> = headers.iter().map(|(name, _)| *name).collect();
+    names.sort_unstable();
+    let credential = format!("{}/{}", key.access_key_id, AMAZON.scope(key, &date));
+    let mut query = link.query.to_owned();
+    for (name, value) in [
+        ("X-Amz-Algorithm", AMAZON.algorithm),
+        ("X-Amz-Credential", &credential),
+        ("X-Amz-Date", &date),
+        ("X-Amz-Expires", &link.seconds.to_string()),
+        ("X-Amz-SignedHeaders", &names.join(";")),
+    ] {
+        if !query.is_empty() {
+            query.push('&');
+        }
+        query.push_str(&format!("{name}={}", s3_query_encoded(value)));
+    }
+    let request = S3SignedRequest {
+        method: link.method,
+        host: link.host,
+        path: link.path,
+        query: &query,
+        headers: Vec::new(),
+        body: &[],
+    };
+    let canonical = CanonicalRequest::new(&AMAZON, &request, &headers, "UNSIGNED-PAYLOAD");
+    let signature = AMAZON.signature(key, &date, &canonical);
+    Ok(format!("{query}&X-Amz-Signature={signature}"))
+}
+
 /// What tells one V4 signature from another.
 struct Scheme {
     algorithm: &'static str,
@@ -187,27 +246,37 @@ impl Scheme {
         date: &str,
         request: &CanonicalRequest,
     ) -> String {
-        let day = &date[..8];
-        let scope = format!("{day}/{}/{}/{}", key.region, self.service, self.terminator);
-        let to_sign = format!(
-            "{}\n{date}\n{scope}\n{}",
+        format!(
+            "{} Credential={}/{}, SignedHeaders={}, Signature={}",
             self.algorithm,
+            key.access_key_id,
+            self.scope(key, date),
+            request.signed_headers,
+            self.signature(key, date, request)
+        )
+    }
+
+    /// The credential's scope on the day of `date`.
+    fn scope(&self, key: &S3SigningKey<'_>, date: &str) -> String {
+        format!("{}/{}/{}/{}", &date[..8], key.region, self.service, self.terminator)
+    }
+
+    /// The signature of a request signed at `date`.
+    fn signature(&self, key: &S3SigningKey<'_>, date: &str, request: &CanonicalRequest) -> String {
+        let to_sign = format!(
+            "{}\n{date}\n{}\n{}",
+            self.algorithm,
+            self.scope(key, date),
             hex::encode(Sha256::digest(request.text.as_bytes()))
         );
         let secret = Zeroizing::new(format!("{}{}", self.secret_prefix, key.secret.as_str()));
         // The signing key: an HMAC chained through each part of the scope.
         // Every key of the chain is erased on drop.
-        let mut signing = hmac(secret.as_bytes(), day.as_bytes());
+        let mut signing = hmac(secret.as_bytes(), &date.as_bytes()[..8]);
         for part in [key.region, self.service, self.terminator] {
             signing = hmac(signing.as_ref(), part.as_bytes());
         }
-        format!(
-            "{} Credential={}/{scope}, SignedHeaders={}, Signature={}",
-            self.algorithm,
-            key.access_key_id,
-            request.signed_headers,
-            hex::encode(hmac(signing.as_ref(), to_sign.as_bytes()).as_ref())
-        )
+        hex::encode(hmac(signing.as_ref(), to_sign.as_bytes()).as_ref())
     }
 }
 

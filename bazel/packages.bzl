@@ -19,6 +19,7 @@ PACKAGES = [
     "crates/coven-kept-objects",
     "crates/coven-merge",
     "crates/coven-schema",
+    "crates/coven-service",
     "crates/coven-storage",
     "crates/coven-sync",
     "crates/coven-sync/base",

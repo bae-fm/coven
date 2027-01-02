@@ -274,10 +274,11 @@ impl coven_storage::Storage for StepStorage {
         &self,
         path: &coven_storage::ObjectPath,
         bytes: &[u8],
+        note: &coven_storage::ObjectNote,
         sent: &coven_storage::ByteProgress,
     ) -> Result<Option<coven_storage::StoredObject>, coven_storage::StorageError> {
         self.call("create");
-        self.storage.create_reporting(path, bytes, sent).await
+        self.storage.create_reporting(path, bytes, note, sent).await
     }
     async fn replace(
         &self,
@@ -326,13 +327,14 @@ impl coven_storage::Storage for StepStorage {
     ) -> Result<Vec<coven_storage::RetainedAccess>, coven_storage::StorageError> {
         self.storage.revoke_access(account).await
     }
-    async fn begin_upload(
+    async fn begin_noted_upload(
         &self,
         path: &coven_storage::ObjectPath,
         total: u64,
+        note: &coven_storage::ObjectNote,
     ) -> Result<coven_storage::UploadSession, coven_storage::StorageError> {
         self.call("begin");
-        self.storage.begin_upload(path, total).await
+        self.storage.begin_noted_upload(path, total, note).await
     }
     async fn resume_upload(
         &self,

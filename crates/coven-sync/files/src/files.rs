@@ -424,6 +424,11 @@ impl Files {
         // worker that ended otherwise answers it with why.
         self.inner.ask_retry()?.answered().await
     }
+    /// Have the upload worker attempt each upload that can retry, as
+    /// [`Self::retry_uploads_now`] does, without waiting for the attempts.
+    pub fn ask_uploads_again(&self) -> Result<(), SyncError> {
+        self.inner.ask_retry().map(drop)
+    }
     /// Persist the pause setting, as a step of `sql`'s write; a running
     /// trailing upload stops between confirmed parts, preserving its
     /// provider session (E7). Bound uploads run on (§17.4). Once the write

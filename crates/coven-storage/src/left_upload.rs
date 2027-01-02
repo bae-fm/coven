@@ -27,6 +27,8 @@ pub(crate) enum Left {
     /// The file that collects a session's parts on the computer that keeps
     /// the store: in `device`'s reserved folder, named by the session's id.
     OwnComputerSession { store: StoreId, device: DeviceId, id: uuid::Uuid },
+    /// An unfinished upload of a storage service, which `device` began.
+    ServiceUpload { device: DeviceId, id: uuid::Uuid },
     /// A session of the deterministic provider.
     #[cfg(any(test, feature = "test-utils"))]
     Memory(u64),
@@ -38,7 +40,9 @@ impl LeftUpload {
     pub(crate) fn request(&self) -> RequestKind {
         match self.0 {
             Left::Staged(_) | Left::Probe(_) => RequestKind::Delete,
-            Left::S3Multipart { .. } | Left::OwnComputerSession { .. } => RequestKind::Upload,
+            Left::S3Multipart { .. }
+            | Left::OwnComputerSession { .. }
+            | Left::ServiceUpload { .. } => RequestKind::Upload,
             #[cfg(target_vendor = "apple")]
             Left::CloudKitRoot(_) => RequestKind::Upload,
             #[cfg(any(test, feature = "test-utils"))]

@@ -11,18 +11,18 @@ use coven_merge::Slot;
 #[path = "history_connections_tests.rs"]
 mod tests;
 
-use coven_storage::{CodeStanding, ComputerStop, ComputerStopKind, ObjectChange, Standing};
+use coven_storage::{CodeStanding, KeeperStop, KeeperStopKind, ObjectChange, Standing};
 
 /// How the computer that keeps a store names `stop`, which its history shows,
 /// to the device of `member` that it stopped.
-fn told(stop: DeviceStop, member: MemberId) -> ComputerStopKind {
+fn told(stop: DeviceStop, member: MemberId) -> KeeperStopKind {
     match stop {
-        DeviceStop::Removed(Removal::Device) => ComputerStopKind::DeviceRemoved,
+        DeviceStop::Removed(Removal::Device) => KeeperStopKind::DeviceRemoved,
         DeviceStop::Removed(Removal::Member | Removal::NeverAdmitted) => {
-            ComputerStopKind::MemberRemoved
+            KeeperStopKind::MemberRemoved
         }
-        DeviceStop::Replaced | DeviceStop::Copied => ComputerStopKind::DeviceReplaced,
-        DeviceStop::MemberKeysReplaced => ComputerStopKind::MemberKeysReplaced { member },
+        DeviceStop::Replaced | DeviceStop::Copied => KeeperStopKind::DeviceReplaced,
+        DeviceStop::MemberKeysReplaced => KeeperStopKind::MemberKeysReplaced { member },
     }
 }
 
@@ -40,7 +40,7 @@ impl History {
         let Some(signed) = bound.keys().rev().copied().find(signs) else {
             return Standing::Unknown;
         };
-        let stopped = |kind, slot| Standing::Stopped(ComputerStop { kind, slot });
+        let stopped = |kind, slot| Standing::Stopped(KeeperStop { kind, slot });
         if let Some((slot, stop)) = self.gone_for_good(statement.device) {
             return stopped(told(stop, statement.member), slot.into());
         }
@@ -51,14 +51,14 @@ impl History {
                 .map(|(slot, _)| Slot::new(*slot).expect("an entry has a slot").into())
         };
         if let Some(slot) = first(bound.range(..), &|member| member.removed) {
-            return stopped(ComputerStopKind::MemberRemoved, slot);
+            return stopped(KeeperStopKind::MemberRemoved, slot);
         }
         // The entry after the last one with this pair replaced it.
         let replaced =
             |member: &coven_database::StoreMember| member.keys.signing != statement.signing;
         match first(bound.range(signed..), &replaced) {
             Some(slot) => {
-                stopped(ComputerStopKind::MemberKeysReplaced { member: statement.member }, slot)
+                stopped(KeeperStopKind::MemberKeysReplaced { member: statement.member }, slot)
             }
             None => Standing::Inside,
         }

@@ -232,6 +232,10 @@ impl StorageConnections {
                 let reach = self.reach.clone();
                 (ProviderAuth::own_computer(access, objects, introduction, reach), None)
             }
+            StorageCredentials::StorageService(access) => {
+                let (access, introduction) = (access.clone(), self.codes.introduction());
+                (ProviderAuth::StorageService { access, introduction }, None)
+            }
             StorageCredentials::OAuth(tokens) => {
                 let sign_in = self.sign_in.session(tokens.clone());
                 let auth = ProviderAuth::OAuth { tokens: tokens.clone(), custody: sign_in.clone() };
@@ -343,7 +347,7 @@ impl StorageConnections {
                 }
                 Ok(())
             };
-            self.files.set_storage(Some(storage), ready).await?;
+            self.files.set_storage(Some(storage.clone()), ready).await?;
             self.runs.reached(SetupStop::Committed).await?;
             Ok::<_, SyncError>(Ok((slot, restore_code)))
         })
@@ -369,7 +373,7 @@ impl StorageConnections {
         // The picker is done with: no new Dropbox folder is waited for.
         let folders_ended = self.dropbox.end().await;
         let released = self.close_live(live).await;
-        let started = self.activate(live, sync, starting.is_some()).await;
+        let started = self.activate(live, storage, sync, starting.is_some()).await;
         // Ahead of the cleanup's failures below, which leave the connection up.
         if let Some(owner) = starting {
             owner.follow_account(&committed);

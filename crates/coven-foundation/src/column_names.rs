@@ -7,6 +7,7 @@
 /// implements. The macro names them through this crate, so a crate that
 /// calls it needs no rusqlite dependency of its own.
 #[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod sql {
     pub use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
     pub use rusqlite::{Result, ToSql};
@@ -53,6 +54,7 @@ macro_rules! column_names {
             }
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
         const _: () = {
             use $crate::column_names::sql::{
                 FromSql, FromSqlError, FromSqlResult, Result, ToSql, ToSqlOutput, ValueRef,

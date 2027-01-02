@@ -2,7 +2,8 @@
 //! request or through a recorded session, as storage decides.
 
 use coven_storage::{
-    ByteProgress, ObjectPath, Storage, StorageError, StorageFailure, StoredObject, UploadSession,
+    ByteProgress, ObjectNote, ObjectPath, Storage, StorageError, StorageFailure, StoredObject,
+    UploadSession,
 };
 
 #[path = "recorded_upload_together.rs"]
@@ -25,6 +26,11 @@ pub trait UploadSource: Send {
     ) -> impl std::future::Future<Output = Result<(), Self::Error>> + Send;
     /// Whether the upload goes on; it stops once this returns false.
     fn keep_going(&self) -> bool;
+    /// What this device tells a storage service of the object, whose bytes the
+    /// service can't read.
+    fn note(&self) -> ObjectNote {
+        ObjectNote::Plain
+    }
     /// Who hears how many of the object's bytes the upload has moved, as
     /// they are handed over or confirmed; no one, unless the source shows
     /// its upload as it goes.
@@ -103,7 +109,7 @@ pub async fn create<S: UploadSource>(
         return upload(storage, path, total, recorded, source).await;
     }
     let bytes = source.read(0, total as usize).await?;
-    match storage.create_reporting(path, &bytes, &sent(source)).await {
+    match storage.create_reporting(path, &bytes, &source.note(), &sent(source)).await {
         Ok(object) => Ok(Uploaded::Stored(object)),
         Err(error) if occupied(&error) => {
             Ok(Uploaded::Occupied(coven_sync_base::identity::digest(&bytes)))
@@ -144,7 +150,7 @@ pub async fn upload<S: UploadSource>(
             }
             session
         }
-        None => match begin(storage, path, total).await {
+        None => match storage.begin_noted_upload(path, total, &source.note()).await {
             Ok(session) => session,
             Err(error) if occupied(&error) => return source_digest(source, total).await,
             Err(error) => return Err(error.into()),
@@ -154,7 +160,12 @@ pub async fn upload<S: UploadSource>(
     heard_confirmed(source, &session);
     if session.needs_initiation() {
         if let Err(error) = storage.resume_upload(&mut session).await {
-            return Err(save_failure(source, session, error).await?.into());
+            let error = save_failure(source, session, error).await?;
+            // A storage service looks at the path as it begins the upload.
+            if occupied(&error) {
+                return source_digest(source, total).await;
+            }
+            return Err(error.into());
         }
         source.save(session.clone()).await?;
     }
@@ -194,14 +205,6 @@ pub async fn upload<S: UploadSource>(
     }
     source.save(session).await?;
     Ok(Uploaded::Stored(None))
-}
-
-async fn begin(
-    storage: &dyn Storage,
-    path: &ObjectPath,
-    total: u64,
-) -> Result<UploadSession, StorageError> {
-    storage.begin_upload(path, total).await
 }
 
 async fn save_failure<S: UploadSource>(

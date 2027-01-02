@@ -79,7 +79,7 @@ impl OwnComputerStorage {
             })
             .await?;
         match settled {
-            Settled::Published => session.published_on_computer(),
+            Settled::Published => session.published(),
             Settled::Unstarted => {}
         }
         Ok(())
@@ -155,7 +155,7 @@ impl OwnComputerStorage {
             }
         })
         .await?;
-        session.published_on_computer();
+        session.published();
         Ok(())
     }
 }

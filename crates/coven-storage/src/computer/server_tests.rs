@@ -3,13 +3,12 @@ use crate::computer::link::{frames, Incoming, Outgoing};
 use crate::computer::tls::DeviceTls;
 use crate::computer::wire::{Greeting, Hello, Request, DATA_LIMIT};
 use crate::computer::{
-    ByteStream, CodeStanding, ComputerAddress, ComputerDialer, ComputerReach, ComputerStop,
-    ComputerStopKind, DialError, Introduction, ObjectChange, Standing, TcpDialer,
+    ByteStream, ComputerAddress, ComputerDialer, ComputerReach, DialError, Introduction, TcpDialer,
 };
 use crate::providers::{ProviderConnector, StorageConnector};
 use crate::test_utils::{Conformance, UnrestrictedPublications, DEVICE, STORE_ID};
 use crate::*;
-use coven_crypto::{AccessKeys, AccessStatement, CodeStatement, MemberKeys};
+use coven_crypto::{AccessKeys, AccessStatement, CodeStatement, Keeper, MemberKeys};
 use coven_format::invite_end::InviteEnd;
 use coven_format::value::StorageTime;
 use coven_foundation::clock::{within, FixedClock};
@@ -105,10 +104,9 @@ impl ComputerAccess for Rule {
 /// What a device under test says of itself, and what it heard.
 struct Said {
     store: StoreId,
-    computer: ComputerKey,
     keys: Mutex<Vec<MemberKeys>>,
     code: Option<CodeStatement>,
-    stopped: Mutex<Vec<ComputerStop>>,
+    stopped: Mutex<Vec<KeeperStop>>,
     told: watch::Sender<Vec<AddressList>>,
     /// The way that the device takes to the computer.
     reach: Arc<ComputerReach>,
@@ -119,19 +117,21 @@ impl Introduction for Said {
     fn store(&self) -> StoreId {
         self.store
     }
-    async fn statements(&self, access: &AccessKey) -> Result<Vec<AccessStatement>, StorageError> {
+    async fn statements(
+        &self,
+        keeper: Keeper<'_>,
+        access: &AccessKey,
+    ) -> Result<Vec<AccessStatement>, StorageError> {
         let keys = lock_unpoisoned(&self.keys);
         Ok(keys
             .iter()
-            .map(|keys| {
-                AccessStatement::sign(ANA, keys, self.store, &self.computer, DEVICE, access)
-            })
+            .map(|keys| AccessStatement::sign(ANA, keys, self.store, keeper, DEVICE, access))
             .collect())
     }
     fn code(&self) -> Option<CodeStatement> {
         self.code.clone()
     }
-    async fn stopped(&self, stop: ComputerStop) -> Result<(), StorageError> {
+    async fn stopped(&self, stop: KeeperStop) -> Result<(), StorageError> {
         lock_unpoisoned(&self.stopped).push(stop);
         Ok(())
     }
@@ -208,7 +208,6 @@ impl Mac {
     ) -> Arc<Said> {
         Arc::new(Said {
             store: STORE_ID,
-            computer: self.keys.public(),
             keys: Mutex::new(keys.iter().map(|keys| copy(keys)).collect()),
             code,
             stopped: Mutex::default(),
@@ -386,8 +385,8 @@ fn failure<T>(result: Result<T, StorageError>) -> StorageFailure {
     result.err().expect("the call fails").failure()
 }
 
-fn stop(kind: ComputerStopKind) -> ComputerStop {
-    ComputerStop { kind, slot: NonZeroU64::new(9).unwrap() }
+fn stop(kind: KeeperStopKind) -> KeeperStop {
+    KeeperStop { kind, slot: NonZeroU64::new(9).unwrap() }
 }
 
 #[tokio::test]
@@ -465,7 +464,7 @@ async fn a_large_object_goes_up_in_resumed_parts_and_down_by_ranges() {
 
 /// A device that history stops hears it on the connection it has and on a
 /// new one, and records it before its call returns.
-async fn a_stopped_device_hears_why(kind: ComputerStopKind) {
+async fn a_stopped_device_hears_why(kind: KeeperStopKind) {
     let mac = Mac::new().await;
     let server = mac.serve().await;
     let (storage, said, keys) = mac.anas(&server).await;
@@ -483,10 +482,10 @@ async fn a_stopped_device_hears_why(kind: ComputerStopKind) {
 coven_foundation::test_cases! {
     tokio::test;
     a_stopped_device_hears_why;
-    a_removed_device_hears_why(ComputerStopKind::DeviceRemoved);
-    a_removed_members_device_hears_why(ComputerStopKind::MemberRemoved);
-    a_replaced_device_hears_why(ComputerStopKind::DeviceReplaced);
-    a_device_with_old_keys_hears_why(ComputerStopKind::MemberKeysReplaced { member: ANA });
+    a_removed_device_hears_why(KeeperStopKind::DeviceRemoved);
+    a_removed_members_device_hears_why(KeeperStopKind::MemberRemoved);
+    a_replaced_device_hears_why(KeeperStopKind::DeviceReplaced);
+    a_device_with_old_keys_hears_why(KeeperStopKind::MemberKeysReplaced { member: ANA });
 }
 
 /// A download ends as the device is stopped, and says nothing of why: the
@@ -504,7 +503,7 @@ async fn a_download_ends_with_the_devices_place_in_the_store() {
     let mut stream = storage.stream_object(&file(1), None).await.unwrap();
     let mut step = vec![0; 1024];
     stream.read(&mut step).await.unwrap();
-    let removed = stop(ComputerStopKind::DeviceRemoved);
+    let removed = stop(KeeperStopKind::DeviceRemoved);
     mac.rule.now(&keys, Standing::Stopped(removed));
     let ended = loop {
         match stream.read(&mut step).await {
@@ -530,8 +529,7 @@ async fn a_device_goes_on_with_its_members_new_keys() {
     // The replacement's outcome is unknown to the device: it shows both.
     lock_unpoisoned(&said.keys).push(copy(&new));
     mac.rule.now(&new, Standing::Inside);
-    mac.rule
-        .now(&old, Standing::Stopped(stop(ComputerStopKind::MemberKeysReplaced { member: ANA })));
+    mac.rule.now(&old, Standing::Stopped(stop(KeeperStopKind::MemberKeysReplaced { member: ANA })));
     assert_eq!(storage.read(&slot(1)).await.unwrap(), b"one");
     assert!(lock_unpoisoned(&said.stopped).is_empty());
 }
@@ -745,10 +743,10 @@ async fn a_slot_that_was_not_read_is_read_before_the_next_request() {
     ana.create(&slot(1), b"one").await.unwrap();
     assert_eq!(ben.read(&slot(1)).await.unwrap(), b"one");
     let (carol, _, carols) = mac.anas(&server).await;
-    let gone = stop(ComputerStopKind::DeviceRemoved);
+    let gone = stop(KeeperStopKind::DeviceRemoved);
     mac.rule.now(&carols, Standing::Stopped(gone));
     *lock_unpoisoned(&mac.rule.reading) = Reading::Fails;
-    let removed = stop(ComputerStopKind::MemberRemoved);
+    let removed = stop(KeeperStopKind::MemberRemoved);
     *lock_unpoisoned(&mac.rule.behind) = Some((signing(&bens), Standing::Stopped(removed)));
     ana.create(&slot(2), b"two").await.unwrap();
     assert_eq!(ben.read(&slot(1)).await.unwrap(), b"one");

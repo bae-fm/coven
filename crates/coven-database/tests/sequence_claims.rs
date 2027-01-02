@@ -3,11 +3,11 @@ use coven_database::{
     ClaimAttempt, ClaimRead, ClaimSettlement, ClaimWork, DatabaseBuilder, DbError, NewOperation,
     StoreDatabase,
 };
-use coven_format::path::ObjectPath;
+use coven_format::{membership::MembershipChange, path::ObjectPath};
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::{
     files::StoreDirectories,
-    id_source::{IdSource, SequentialIds, StoreId},
+    id_source::{IdSource, MemberId, SequentialIds, StoreId},
 };
 
 fn builder(directory: coven_foundation::files::StoreDir) -> DatabaseBuilder {
@@ -39,6 +39,7 @@ fn bytes(value: &[u8]) -> Box<dyn std::io::Read + Send> {
 
 fn attempt(store: StoreId, slot: u64, bytes: &[u8]) -> ClaimAttempt<std::io::Cursor<Vec<u8>>> {
     ClaimAttempt {
+        membership: None,
         path: ObjectPath::slot(store, slot.try_into().unwrap()),
         bytes: std::io::Cursor::new(bytes.to_vec()),
     }
@@ -327,6 +328,7 @@ async fn claim_streams_are_bounded_and_failed_reads_preserve_the_journal() {
     assert!(db
         .begin_claim::<_, _, coven_database::DbError>(ClaimWork::Operation(id), move |_| Ok(
             ClaimAttempt {
+                membership: None,
                 path: failed_path,
                 bytes: Box::new(BoundedBytes { remaining: length, fail_at_end: true }),
             }
@@ -338,6 +340,7 @@ async fn claim_streams_are_bounded_and_failed_reads_preserve_the_journal() {
     let claim = db
         .begin_claim::<_, _, coven_database::DbError>(ClaimWork::Operation(id), move |_| {
             Ok(ClaimAttempt {
+                membership: None,
                 path,
                 bytes: Box::new(BoundedBytes { remaining: length, fail_at_end: false }),
             })
@@ -381,13 +384,15 @@ async fn claim_streams_are_bounded_and_failed_reads_preserve_the_journal() {
 }
 
 #[tokio::test]
-async fn transfer_ranges_and_confirmed_session_survive_reopening() {
+async fn what_an_attempt_sends_and_its_session_survive_reopening() {
     use std::io::{Read, Seek, SeekFrom};
     let (_temp, directory, db) = open().await;
     let id = operation(&db).await;
     let content: Vec<u8> =
         (0..(3 * coven_format::chunks::CHUNK_SIZE + 19)).map(|index| (index % 251) as u8).collect();
-    let object = attempt(directory.id(), 1, &content);
+    let removal = MembershipChange::RemoveMember { member: MemberId(uuid::Uuid::from_u128(4)) };
+    let object =
+        ClaimAttempt { membership: Some(removal.clone()), ..attempt(directory.id(), 1, &content) };
     db.begin_claim::<_, _, coven_database::DbError>(ClaimWork::Operation(id), move |_| Ok(object))
         .await
         .unwrap();
@@ -396,6 +401,7 @@ async fn transfer_ranges_and_confirmed_session_survive_reopening() {
     let db = builder(directory).open().await.unwrap();
     let metadata = db.claim_upload().await.unwrap();
     assert_eq!(metadata.size, content.len() as u64);
+    assert_eq!(metadata.membership, Some(removal));
     assert_eq!(metadata.session.as_deref(), Some(b"provider-confirmed-session".as_slice()));
     for (offset, length) in [(0, 10), (65530, 23), (65537, 65537), (content.len() - 19, 19)] {
         assert_eq!(
@@ -432,6 +438,7 @@ async fn a_claims_work_leaves_the_app_writer_available(during_seal: bool) {
                         bytes.wait();
                     }
                     Ok(ClaimAttempt {
+                        membership: None,
                         path: ObjectPath::slot(directory.id(), 1.try_into().unwrap()),
                         bytes,
                     })

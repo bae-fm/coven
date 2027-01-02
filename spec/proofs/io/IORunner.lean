@@ -341,6 +341,8 @@ private def failures : List (String × CovenIO.SyncState.Failure) := [
     ("clockSkew", .clockSkew),
     ("ownLocationRequired", .ownLocationRequired),
     ("quotaExceeded", .quotaExceeded),
+    ("storageFull", .storageFull),
+    ("permitRefused", .permitRefused),
     ("rateLimited", .rateLimited),
     ("invalidConfiguration", .invalidConfiguration),
     ("refused", .refused),

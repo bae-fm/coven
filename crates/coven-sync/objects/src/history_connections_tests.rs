@@ -24,8 +24,8 @@ fn computer() -> ComputerKey {
     ComputerKeys::generate().unwrap().public()
 }
 
-fn stopped(kind: ComputerStopKind, slot: Slot) -> Standing {
-    Standing::Stopped(ComputerStop { kind, slot: slot.into() })
+fn stopped(kind: KeeperStopKind, slot: Slot) -> Standing {
+    Standing::Stopped(KeeperStop { kind, slot: slot.into() })
 }
 
 fn remove(device: DeviceId) -> StoreChange {
@@ -59,7 +59,7 @@ fn a_stop_names_its_kind_and_slot() {
     let mut household = Household::new();
     let (ana, ben) = (household.ana, household.ben);
     let keys = household.replace_anas_keys(1, 5);
-    let replaced = stopped(ComputerStopKind::MemberKeysReplaced { member: ana }, keys);
+    let replaced = stopped(KeeperStopKind::MemberKeysReplaced { member: ana }, keys);
     assert_eq!(household.history.standing(&says(ana, 1, LAPTOP)), replaced);
     assert_eq!(household.history.standing(&says(ana, 1, DeviceId(9))), replaced);
     // The phone made the new pair, and its reply was lost: it says both.
@@ -67,14 +67,14 @@ fn a_stop_names_its_kind_and_slot() {
 
     let device = household.entry(1, ana, remove(BENS));
     let told = household.history.standing(&says(ben, 2, BENS));
-    assert_eq!(told, stopped(ComputerStopKind::DeviceRemoved, device));
+    assert_eq!(told, stopped(KeeperStopKind::DeviceRemoved, device));
     assert_eq!(household.history.standing(&says(ben, 2, DeviceId(9))), Standing::Inside);
     let member = household.entry(1, ana, StoreChange::RemoveMember { member: ben });
     let told = household.history.standing(&says(ben, 2, DeviceId(9)));
-    assert_eq!(told, stopped(ComputerStopKind::MemberRemoved, member));
+    assert_eq!(told, stopped(KeeperStopKind::MemberRemoved, member));
     // What stopped the phone first is still what stopped it.
     let told = household.history.standing(&says(ben, 2, BENS));
-    assert_eq!(told, stopped(ComputerStopKind::DeviceRemoved, device));
+    assert_eq!(told, stopped(KeeperStopKind::DeviceRemoved, device));
 }
 
 /// A device writes its own files and requests, and its member's admins or

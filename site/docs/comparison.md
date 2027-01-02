@@ -94,7 +94,8 @@ and no end-to-end encryption by default.
 ## What coven combines
 
 Read down coven's row: the backend is storage the user already owns (no server
-to run, no central database), or one of their own computers if they would rather;
+to run, no central database), or one of their own computers if they would rather,
+or a service that the app's maker runs, which reads none of it;
 the providers are ordinary consumer clouds and S3; every
 object is encrypted before it leaves the device; concurrent writers across
 devices merge; it is a library a host app embeds, not a product; and multiple

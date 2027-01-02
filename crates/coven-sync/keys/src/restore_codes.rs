@@ -456,7 +456,9 @@ pub(crate) async fn install_session(
     match credentials {
         StorageCredentials::S3(keys) => storage.set_s3_credentials(keys).await,
         StorageCredentials::OAuth(tokens) => storage.set_oauth_tokens(tokens).await,
-        StorageCredentials::CloudKit | StorageCredentials::OwnComputer(_) => Ok(()),
+        StorageCredentials::CloudKit
+        | StorageCredentials::OwnComputer(_)
+        | StorageCredentials::StorageService(_) => Ok(()),
     }
 }
 

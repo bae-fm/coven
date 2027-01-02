@@ -43,7 +43,8 @@ pub(crate) fn oauth_api(provider: crate::CloudProvider) -> Option<&'static str> 
         crate::CloudProvider::OneDrive => Some(GRAPH_API),
         crate::CloudProvider::S3
         | crate::CloudProvider::CloudKit
-        | crate::CloudProvider::OwnComputer => None,
+        | crate::CloudProvider::OwnComputer
+        | crate::CloudProvider::StorageService => None,
     }
 }
 
@@ -57,11 +58,13 @@ pub(crate) fn response_arrived(source: &(dyn std::error::Error + 'static)) -> bo
     source.is::<ProviderResponse>()
         || source.is::<OAuthRedirectError>()
         || source.is::<crate::ComputerAnswer>()
+        || source.is::<storage_service::ServiceAnswer>()
+        || source.is::<storage_service::SupplierAnswer>()
         || s3::response_status(source).is_some()
 }
 /// The wait a provider failure's native response asked every consumer to
-/// observe: HTTP `Retry-After`, Dropbox's `retry_after`, or CloudKit's
-/// `CKErrorRetryAfterKey` (§6.7).
+/// observe: HTTP `Retry-After`, Dropbox's `retry_after`, CloudKit's
+/// `CKErrorRetryAfterKey`, or a storage service's limit of requests (§6.7).
 pub(crate) fn retry_after(
     provider: crate::CloudProvider,
     source: &(dyn std::error::Error + 'static),
@@ -72,6 +75,9 @@ pub(crate) fn retry_after(
     }
     if let Some(response) = source.downcast_ref::<ProviderResponse>() {
         return response.retry_after(provider);
+    }
+    if let Some(answer) = source.downcast_ref::<storage_service::ServiceAnswer>() {
+        return answer.retry_after();
     }
     s3::response_retry_after(source)
 }
@@ -96,6 +102,8 @@ pub(crate) mod own_computer;
 pub(crate) use own_computer::{
     no_computer_account, provider_error as own_computer_error, OwnComputerStorage,
 };
+mod storage_service;
+pub(crate) use storage_service::StorageServiceClient;
 #[cfg(target_vendor = "apple")]
 mod cloudkit;
 #[cfg(target_vendor = "apple")]

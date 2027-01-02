@@ -61,7 +61,9 @@ services says on the points coven depends on:
 Setup refuses a service that accepts a write to an occupied path, and these
 are expected to fail that check:
 
-- **Backblaze B2** answers conditional writes with 501.
+- **Backblaze B2** answers conditional writes with 501. Coven refuses it as an S3
+  service, and a storage service can still keep files there
+  ([below](#backblaze-b2-under-a-storage-service)).
 - **DigitalOcean Spaces** documents `If-None-Match` for GET and HEAD only.
 - **Cubbit** accepts the conditions and ignores them, overwriting the object.
 - **Supabase Storage** always overwrites, by its source.
@@ -79,3 +81,48 @@ are expected to fail that check:
 MinIO has no profile. Its community repository is archived (last release
 2025-10-15); its successor, AIStor, is a separate product. An endpoint
 running it is detected and checked like any other unnamed service.
+
+## Backblaze B2 under a storage service
+
+A storage service (§20.11) decides itself what is at a path, so it needs less of
+its storage supplier than an S3 store does. What Backblaze's S3 interface did in
+live tests on 2027-01-02, in a bucket in us-east-005:
+
+- **Conditional writes:** PUT, copy and multipart completion with
+  `If-None-Match: *` get 501. Some clients see the connection of the PUT close
+  instead.
+- **Signed upload links:** a link whose signature has the size refuses another
+  size and another name with 403. It works again until it ends, also with other
+  bytes of that size. With `x-amz-checksum-sha256` signed too, other bytes are
+  refused: 400 `BadDigest` when the header has the signed sum, and 403 when it has
+  another or is missing. Parts of a multipart upload behave alike, and the same
+  part can be sent again until the upload completes.
+- **A link to a part dies with its upload.** After the completion or the abort it
+  gets 404 `NoSuchUpload`. A second completion and a second abort get the same.
+- **Completion** names the object's version in `x-amz-version-id`. A wrong ETag
+  gets 400 `InvalidPart`. After a completion whose reply was lost, a HEAD of the
+  name gives the version.
+- **Signed download links** work for a whole object, for one version and for one
+  range. With `range` signed, another range and none get 403. A link that ended
+  gets 401.
+- **A transfer that began outlasts its link.** A read of 64 MiB by a link of 4
+  seconds took 16 seconds, and each byte came.
+- **Deletion:** a deleted or replaced object stays as an old version until someone
+  deletes the version. Nothing removes old versions by itself. Deleting a version
+  that is gone succeeds.
+- **Time to the first byte,** from a Mac on a home connection: a median of 78 ms
+  on an open connection and 128 ms on a new one.
+- Backblaze closes idle connections now and then, and a request on one fails
+  without an answer.
+- **Requests signed in the query** work with no other header for each request that
+  a service sends: a POST that begins or completes an upload, a DELETE, a HEAD, and
+  the listings of an upload's parts, of unfinished uploads and of versions, by a
+  prefix. A Cloudflare Worker's `fetch` sends them unchanged.
+
+coven's storage suites passed on 2027-01-02 through a service that ran the rules in
+a Cloudflare Durable Object over this bucket (Appendix E.14), with 500 races
+between 2 and between 8 writers that had one winner each.
+
+**Usage doesn't count against a member's own account** at a storage service, as
+§20.1 asks of each other provider. The service's own limits on each store take
+that place.

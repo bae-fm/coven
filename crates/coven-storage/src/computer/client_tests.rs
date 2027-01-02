@@ -1,7 +1,8 @@
 use super::*;
 use crate::computer::dialer::{ByteStream, DialError};
-use crate::computer::{AddressList, ComputerAddress, ComputerReach, ComputerStop};
-use coven_crypto::{AccessKey, AccessStatement, CodeStatement, ComputerKeys};
+use crate::computer::{AddressList, ComputerAddress, ComputerReach};
+use crate::KeeperStop;
+use coven_crypto::{AccessKey, AccessStatement, CodeStatement, ComputerKeys, Keeper};
 use coven_foundation::clock::SystemClock;
 use coven_foundation::id_source::UuidIds;
 use coven_foundation::task::HeardBugs;
@@ -35,13 +36,17 @@ impl Introduction for Nobody {
     fn store(&self) -> StoreId {
         StoreId(uuid::Uuid::from_u128(1))
     }
-    async fn statements(&self, _access: &AccessKey) -> Result<Vec<AccessStatement>, StorageError> {
+    async fn statements(
+        &self,
+        _keeper: Keeper<'_>,
+        _access: &AccessKey,
+    ) -> Result<Vec<AccessStatement>, StorageError> {
         Ok(Vec::new())
     }
     fn code(&self) -> Option<CodeStatement> {
         None
     }
-    async fn stopped(&self, _stop: ComputerStop) -> Result<(), StorageError> {
+    async fn stopped(&self, _stop: KeeperStop) -> Result<(), StorageError> {
         panic!("no computer answers")
     }
     async fn told(&self, _list: &AddressList) -> Result<(), StorageError> {

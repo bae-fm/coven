@@ -594,11 +594,14 @@ async fn created_bytes_are_heard_in_one_request_and_in_fragments() {
         move |count| heard.lock().unwrap().push(count)
     });
     let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
-    storage.create_reporting(&path, &vec![1; 100 * 1024], &sent).await.unwrap();
+    storage
+        .create_reporting(&path, &vec![1; 100 * 1024], &crate::ObjectNote::Plain, &sent)
+        .await
+        .unwrap();
     assert_eq!(std::mem::take(&mut *heard.lock().unwrap()), [64 * 1024, 100 * 1024]);
     Arc::get_mut(storage.provider_mut()).unwrap().single_request_limit = 4;
     let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN.saturating_add(1));
-    storage.create_reporting(&path, &[2; 5], &sent).await.unwrap();
+    storage.create_reporting(&path, &[2; 5], &crate::ObjectNote::Plain, &sent).await.unwrap();
     assert_eq!(*heard.lock().unwrap(), [5]);
 }
 

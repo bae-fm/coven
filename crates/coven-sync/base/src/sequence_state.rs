@@ -4,7 +4,7 @@ use crate::{DeviceIdEvidence, PendingRecord, SyncError, SyncFailure};
 use coven_database::{DeviceStop, PassMove, Removal, ToldStop};
 use coven_foundation::locks::lock_unpoisoned;
 use coven_storage::{
-    ComputerStop, ComputerStopKind, ObjectPath, PublicationGate, StorageError, StorageFailure,
+    KeeperStop, KeeperStopKind, ObjectPath, PublicationGate, StorageError, StorageFailure,
 };
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -248,13 +248,13 @@ impl SequenceState {
 
 /// What stopped this device, and the slot that did, as the computer that keeps
 /// the store answers `stop`.
-pub fn told_stop(stop: ComputerStop) -> ToldStop {
+pub fn told_stop(stop: KeeperStop) -> ToldStop {
     ToldStop {
         stop: match stop.kind {
-            ComputerStopKind::DeviceRemoved => DeviceStop::Removed(Removal::Device),
-            ComputerStopKind::MemberRemoved => DeviceStop::Removed(Removal::Member),
-            ComputerStopKind::DeviceReplaced => DeviceStop::Replaced,
-            ComputerStopKind::MemberKeysReplaced { .. } => DeviceStop::MemberKeysReplaced,
+            KeeperStopKind::DeviceRemoved => DeviceStop::Removed(Removal::Device),
+            KeeperStopKind::MemberRemoved => DeviceStop::Removed(Removal::Member),
+            KeeperStopKind::DeviceReplaced => DeviceStop::Replaced,
+            KeeperStopKind::MemberKeysReplaced { .. } => DeviceStop::MemberKeysReplaced,
         },
         slot: stop.slot.into(),
     }

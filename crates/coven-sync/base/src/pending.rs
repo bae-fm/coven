@@ -565,7 +565,7 @@ pub(crate) fn storage_clears(failure: StorageFailure) -> Clears {
     use StorageFailure::*;
     match failure {
         Network | Corrupted | Conflict | RateLimited | NotFound | SessionExpired
-        | CatchUpRequired | QuotaExceeded | File | Bug | ComputerNotReached
+        | CatchUpRequired | QuotaExceeded | StorageFull(_) | File | Bug | ComputerNotReached
         | ComputerUnavailable | Original(_) => Clears::ByItself,
         Authentication
         | PermissionDenied
@@ -598,6 +598,7 @@ pub(crate) fn storage_clears(failure: StorageFailure) -> Clears {
         | InvalidPart
         | SingleRequestTooLarge { .. }
         | CopyTooLarge { .. }
+        | PermitRefused(_)
         | Encoding => Clears::Never,
     }
 }

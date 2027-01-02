@@ -72,7 +72,9 @@ impl S3Storage {
             Left::S3Multipart { key, id } => self.abort_multipart(key, id.as_str(), None).await,
             Left::Staged(key) | Left::Probe(key) => self.delete_key(key).await,
             // Another provider's: not this one's to end.
-            Left::OwnComputerSession { .. } => Err(StorageFailure::SessionMismatch.into()),
+            Left::OwnComputerSession { .. } | Left::ServiceUpload { .. } => {
+                Err(StorageFailure::SessionMismatch.into())
+            }
             #[cfg(target_vendor = "apple")]
             Left::CloudKitRoot(_) => Err(StorageFailure::SessionMismatch.into()),
             #[cfg(any(test, feature = "test-utils"))]

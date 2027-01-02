@@ -39,6 +39,8 @@ pub(crate) enum InviteGrant {
     S3Key(S3Credentials),
     /// The computer that keeps the store lets in whom history admits.
     KeepingComputer { key: coven_crypto::ComputerKey },
+    /// So does the storage service that keeps it.
+    StorageService,
 }
 
 impl InviteGrant {
@@ -49,6 +51,7 @@ impl InviteGrant {
                 MemberAccess::S3AccessKey { access_key_id: key.access_key_id.clone() }
             }
             Self::KeepingComputer { key } => MemberAccess::KeepingComputer { key: *key },
+            Self::StorageService => MemberAccess::StorageService,
         }
     }
 }
@@ -222,15 +225,17 @@ impl InviteWork {
                 circle,
             },
             // A recovery on S3 records the invite's new key as the member's
-            // access in the same entry; elsewhere the member keeps the account
-            // or the computer they reach storage with (§13.2, §14.3).
+            // access in the same entry; elsewhere the member keeps the account,
+            // the computer or the service they reach storage with (§13.2, §14.3).
             InviteBinding::Replace { expected } => StoreChange::RecoverMember {
                 member: self.member,
                 expected,
                 keys,
                 access: match &self.access {
                     InviteGrant::S3Key(_) => Some(self.access.member_access()),
-                    InviteGrant::Account { .. } | InviteGrant::KeepingComputer { .. } => None,
+                    InviteGrant::Account { .. }
+                    | InviteGrant::KeepingComputer { .. }
+                    | InviteGrant::StorageService => None,
                 },
                 device,
                 device_name,
@@ -438,7 +443,7 @@ impl Invites {
                         InviteGrant::S3Key(_) => {
                             StorageInvitation::for_account(self.storage.config())?
                         }
-                        InviteGrant::KeepingComputer { .. } => {
+                        InviteGrant::KeepingComputer { .. } | InviteGrant::StorageService => {
                             StorageInvitation::for_account(self.history.location()?)?
                         }
                     };
@@ -751,21 +756,23 @@ impl Invites {
             InviteGrant::S3Key(credentials) => {
                 InviteStorage::S3 { invitation, credentials: credentials.clone() }
             }
-            InviteGrant::KeepingComputer { key } => InviteStorage::OwnComputer {
-                invitation,
-                maker: member.member(),
-                signature: coven_crypto::CodeStatement::sign(
+            InviteGrant::KeepingComputer { .. } | InviteGrant::StorageService => {
+                let keeper = invitation.location().keeper().ok_or_else(|| {
+                    StorageFailure::InvalidConfiguration.with_source("the store has no keeper")
+                })?;
+                let signature = coven_crypto::CodeStatement::sign(
                     member.keys(),
                     store.id,
-                    key,
+                    keeper,
                     member.member(),
                     work.device,
                     work.id,
                     expires_at,
                 )
                 .signature()
-                .clone(),
-            },
+                .clone();
+                InviteStorage::Kept { invitation, maker: member.member(), signature }
+            }
         };
         let code = InviteCode {
             store: store.id,

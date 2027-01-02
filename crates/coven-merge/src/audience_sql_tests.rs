@@ -1,4 +1,6 @@
 use super::*;
+use crate::audience_text::InvalidAudience;
+use coven_foundation::id_source::CircleId;
 use rusqlite::types::Value;
 
 #[test]

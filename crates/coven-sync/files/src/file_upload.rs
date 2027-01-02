@@ -233,6 +233,13 @@ impl crate::recorded_upload::UploadSource for FileTransfer<'_> {
         self.owner.database.record_session(self.item.id, session.encode()?, progress).await?;
         Ok(())
     }
+    /// A bound reference's upload is one that holds writes (§17.4).
+    fn note(&self) -> coven_storage::ObjectNote {
+        match self.item.holds {
+            Some(_) => coven_storage::ObjectNote::Bound,
+            None => coven_storage::ObjectNote::Plain,
+        }
+    }
     fn hears(&self) -> Option<std::sync::Arc<dyn Fn(u64) + Send + Sync>> {
         let meter = self.meter.clone();
         Some(std::sync::Arc::new(move |bytes| meter.reached(bytes)))

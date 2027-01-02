@@ -2,10 +2,11 @@
 //! history that this computer has applied, and before a refusal by the
 //! history read to its end.
 
-use crate::computer::access::{CodeStanding, ComputerAccess, HistoryRead, ObjectChange, Standing};
+use crate::computer::access::{ComputerAccess, HistoryRead};
 use crate::computer::server::Served;
 use crate::computer::wire::{Hello, Refusal, Request};
 use crate::*;
+use crate::{CodeStanding, ObjectChange, Standing};
 use coven_crypto::{AccessKey, AccessStatement, CodeStatement};
 use coven_foundation::id_source::{DeviceId, InviteId, StoreId};
 use std::sync::Arc;
@@ -30,7 +31,7 @@ pub(super) enum CallerStanding {
     /// In the store, as this device.
     Inside(DeviceId),
     /// Stopped for good.
-    Stopped(ComputerStop),
+    Stopped(KeeperStop),
     /// The history doesn't have it.
     Unknown,
 }

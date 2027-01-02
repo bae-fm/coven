@@ -3,6 +3,10 @@
 use crate::*;
 use coven_foundation::id_source::{DeviceId, StoreId};
 
+fn no_service<T>() -> Result<T, StorageError> {
+    Err(StorageFailure::InvalidConfiguration.with_source("no storage service keeps the store"))
+}
+
 /// Native calls used by [`StorageConnection`]. Consumers use [`Storage`];
 /// implementations handle provider protocols after the connection checks paths,
 /// request sizes and recorded sessions. Construction receives validated settings.
@@ -45,6 +49,18 @@ pub trait ProviderOps: Send + Sync {
     /// the store's folder, read on that computer.
     async fn saved_addresses(&self) -> Result<Option<AddressList>, StorageError> {
         Ok(None)
+    }
+    /// Have the storage service make the store that `permit` names.
+    async fn make_store(&self, _permit: &str) -> Result<(), StorageError> {
+        no_service()
+    }
+    /// Give the storage service a later permit for the store.
+    async fn present_permit(&self, _permit: &str) -> Result<(), StorageError> {
+        no_service()
+    }
+    /// The store's storage at the storage service.
+    async fn storage_amount(&self) -> Result<StorageAmount, StorageError> {
+        no_service()
     }
     /// Signed-in account; coven shares nothing on S3, so it has none.
     async fn account(&self) -> Result<String, StorageError> {

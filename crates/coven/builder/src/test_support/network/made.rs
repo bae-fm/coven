@@ -39,6 +39,7 @@ impl<T: Clone> MadeOnEachProvider<T> {
             CloudProvider::OneDrive => &self.onedrive,
             CloudProvider::CloudKit => &self.cloudkit,
             CloudProvider::OwnComputer => panic!("a network's devices are on several computers"),
+            CloudProvider::StorageService => panic!("a network's storage runs in memory"),
         }
     }
 }

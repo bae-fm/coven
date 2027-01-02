@@ -19,6 +19,14 @@ pub fn refuse_randomness(count: usize) {
     REFUSALS.set(count);
 }
 
+/// WebAssembly has no random source: a service that runs there makes no secret
+/// and seals nothing (§20.11).
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn fill(_: &mut [u8]) -> Result<(), CryptoError> {
+    Err(CryptoError::Unavailable("WebAssembly has no random source".into()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn fill(bytes: &mut [u8]) -> Result<(), CryptoError> {
     #[cfg(any(test, feature = "test-utils"))]
     if let Some(left) = REFUSALS.get().checked_sub(1) {
@@ -36,6 +44,7 @@ pub(crate) fn secret_bytes() -> Result<zeroize::Zeroizing<[u8; 32]>, CryptoError
     Ok(bytes)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn fill_with(
     bytes: &mut [u8],
     source: impl FnOnce(&mut [u8]) -> Result<(), getrandom::Error>,

@@ -1,9 +1,8 @@
 //! What a device and the computer that keeps its store say to each other
 //! (format.md D15): JSON messages, and an object's bytes in data frames.
 
-use super::access::ComputerStop;
 use super::AddressList;
-use crate::{StorageError, StorageFailure, StoredObject};
+use crate::{KeeperStop, StorageError, StorageFailure, StoredObject};
 use coven_crypto::{AccessStatement, CodeStatement};
 use coven_format::path::{ObjectPath, ObjectPrefix};
 use coven_foundation::files::OriginalProblem;
@@ -133,7 +132,7 @@ pub(crate) enum Refusal {
     /// The computer serves another store.
     AnotherStore,
     /// The store's history stopped the device.
-    Stopped(ComputerStop),
+    Stopped(KeeperStop),
     /// The store's history has no admission of the device; `ended` says that
     /// its invite or pairing has ended.
     NotAdmitted { ended: bool },

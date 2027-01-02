@@ -30,6 +30,7 @@ macro_rules! coven_claim_tables {
                 digest BLOB CHECK(digest IS NULL OR length(digest)=32),
                 size BLOB CHECK(size IS NULL OR length(size)=8),
                 session BLOB,
+                membership TEXT,
                 PRIMARY KEY(device,number,attempt),
                 FOREIGN KEY(device,number) REFERENCES _coven_claim_journal(device,number) ON DELETE CASCADE
             ) STRICT, WITHOUT ROWID;

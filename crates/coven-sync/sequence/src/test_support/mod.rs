@@ -468,6 +468,7 @@ impl SequenceDevice {
                     &claimed, &header, &frame, prefix, &sealing, &author,
                 )?;
                 Ok::<_, SyncError>(ClaimAttempt {
+                    membership: None,
                     path: claimed.clone(),
                     bytes: Cursor::new(bytes),
                 })

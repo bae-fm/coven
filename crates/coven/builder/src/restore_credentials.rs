@@ -5,8 +5,8 @@ use coven_crypto::AccessKeys;
 
 /// The credentials for the `storage` of a restore code of `store`. On S3 the
 /// key is the one the code carries, or else the one supplied beside it; a
-/// code that carries a key takes no second one. For a store that a computer
-/// keeps, they are this device's pair (`own_computer_access`).
+/// code that carries a key takes no second one. For a store that a computer or
+/// a storage service keeps, they are this device's pair (`kept_access`).
 pub(super) fn restore_connection(
     builder: &CovenBuilder,
     store: StoreId,
@@ -42,8 +42,8 @@ pub(super) fn restore_connection(
             .into())
         }
         (CloudProvider::CloudKit, None) => StorageCredentials::CloudKit,
-        (CloudProvider::OwnComputer, None) => {
-            StorageCredentials::OwnComputer(own_computer_access(builder, store, &location)?)
+        (CloudProvider::OwnComputer | CloudProvider::StorageService, None) => {
+            kept_access(builder, store, &location)?
         }
         (CloudProvider::Dropbox | CloudProvider::OneDrive, None) => {
             let (data, held) = held_connection(builder, location)?;
@@ -55,25 +55,33 @@ pub(super) fn restore_connection(
     Ok((data, None))
 }
 
-/// This device's access to `store`, which the computer that `location` names
-/// keeps: the pair in this device's custody, or a new access pair. The
-/// computer binds no access pair to a device: each connection's statements
-/// name the pair it proves (§12.3). A call that ends before it publishes the
-/// store keeps no pair.
-pub(super) fn own_computer_access(
+/// This device's access to `store`, which the computer or the storage service
+/// that `location` names keeps: the pair in this device's custody, or a new
+/// access pair. Neither binds an access pair to a device: the statements that
+/// a device sends name the pair it proves (§12.3). A call that ends before it
+/// publishes the store keeps no pair.
+pub(super) fn kept_access(
     builder: &CovenBuilder,
     store: StoreId,
     location: &StorageConfig,
-) -> Result<OwnComputerAccess, BootstrapError> {
-    let StorageConfig::OwnComputer { key, .. } = location else {
-        unreachable!("the location's provider is a computer")
-    };
+) -> Result<StorageCredentials, BootstrapError> {
     let held = StoreKeychain::new(builder.keychain()?, store)
         .storage_credentials()?
         .map(|bytes| StorageCredentials::decode(bytes.as_bytes()).map_err(SyncError::from))
         .transpose()?;
-    Ok(match OwnComputerAccess::held(held, key) {
-        Some(access) => access,
-        None => OwnComputerAccess::Elsewhere(AccessKeys::generate().map_err(SyncError::from)?),
+    let fresh = || AccessKeys::generate().map_err(SyncError::from);
+    Ok(match (location, held) {
+        (StorageConfig::OwnComputer { key, .. }, held) => {
+            StorageCredentials::OwnComputer(match OwnComputerAccess::held(held, key) {
+                Some(access) => access,
+                None => OwnComputerAccess::Elsewhere(fresh()?),
+            })
+        }
+        (
+            StorageConfig::StorageService { .. },
+            Some(held @ StorageCredentials::StorageService(_)),
+        ) => held,
+        (StorageConfig::StorageService { .. }, _) => StorageCredentials::StorageService(fresh()?),
+        _ => unreachable!("a computer or a storage service keeps the store at the location"),
     })
 }

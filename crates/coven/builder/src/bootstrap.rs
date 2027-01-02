@@ -63,7 +63,7 @@ pub(super) use restore::{resume_restore, unfinished_restores};
 
 #[path = "restore_credentials.rs"]
 mod credentials;
-use credentials::{own_computer_access, restore_connection};
+use credentials::{kept_access, restore_connection};
 
 #[path = "bootstrap_unfinished.rs"]
 mod unfinished;
@@ -264,11 +264,13 @@ async fn bootstrap_device(
                     return Err(BootstrapError::RestoreRegistered);
                 }
                 builder.authentication.take();
-                // Another computer that keeps the store heard this call's own
-                // introduction: the store's connection introduces the device
+                // Another computer or a storage service that keeps the store
+                // heard this call's own introduction: the store's connection introduces the device
                 // from its published records.
                 let storage = match &credentials {
-                    StorageCredentials::OwnComputer(_) => None,
+                    StorageCredentials::OwnComputer(_) | StorageCredentials::StorageService(_) => {
+                        None
+                    }
                     _ => Some(storage),
                 };
                 let credentials = match &sign_in {

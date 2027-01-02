@@ -513,7 +513,7 @@ async fn a_permission_that_ends_during_the_wait_publishes_nothing() {
         }
         Ok(())
     })));
-    let request = PublicationRequest::new(gate, slot(1));
+    let request = PublicationRequest::new(gate, slot(1), ObjectNote::Plain);
     let created =
         provider.create(&request, &slot(1), b"slot", &ByteProgress::unread(), DEVICE).await;
     assert_eq!(failure(created), StorageFailure::Conflict);

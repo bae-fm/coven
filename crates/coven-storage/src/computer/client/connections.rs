@@ -14,7 +14,7 @@ use crate::computer::wire::{
 use crate::computer::{AddressList, ComputerAddress};
 use crate::providers::own_computer_error;
 use crate::{ByteProgress, StorageError, StorageFailure};
-use coven_crypto::AccessKey;
+use coven_crypto::{AccessKey, ComputerKey, Keeper};
 use coven_foundation::clock::ClockRef;
 use coven_foundation::locks::lock_unpoisoned;
 use coven_foundation::task::report_carried;
@@ -234,6 +234,8 @@ fn shows_network(error: &DialError) -> bool {
 
 /// This device's connections to one computer.
 pub(super) struct Connections {
+    /// The computer's key.
+    computer: ComputerKey,
     access: AccessKey,
     tls: DeviceTls,
     dialer: Arc<dyn ComputerDialer>,
@@ -256,6 +258,7 @@ pub(super) struct Connections {
 
 impl Connections {
     pub(super) fn new(
+        computer: ComputerKey,
         known: Option<AddressList>,
         access: AccessKey,
         tls: DeviceTls,
@@ -265,6 +268,7 @@ impl Connections {
         clock: ClockRef,
     ) -> Self {
         Self {
+            computer,
             access,
             tls,
             dialer,
@@ -485,7 +489,9 @@ async fn open(connections: &Connections, scope: Scope) -> Result<Connection, Sto
     let (mut incoming, mut outgoing) = frames(stream, &connections.clock);
     let hello = Hello {
         store: introduction.store(),
-        statements: introduction.statements(&connections.access).await?,
+        statements: introduction
+            .statements(Keeper::Computer(&connections.computer), &connections.access)
+            .await?,
         code: introduction.code(),
         addresses: connections.known(),
     };

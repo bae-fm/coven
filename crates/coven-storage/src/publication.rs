@@ -1,5 +1,5 @@
 //! Per-request publication authority supplied by the synchronization owner.
-use crate::{ObjectPath, StorageError};
+use crate::{ObjectNote, ObjectPath, StorageError};
 use std::sync::Arc;
 
 /// Re-evaluates the installation's authority immediately before a native request.
@@ -9,15 +9,21 @@ pub trait PublicationGate: Send + Sync {
     fn check(&self, path: &ObjectPath) -> Result<(), StorageError>;
 }
 
-/// One destination and its shared gate, retained through native waits and retries.
+/// One destination, what this device tells a storage service of the object, and
+/// the shared gate, retained through native waits and retries.
 #[derive(Clone)]
 pub struct PublicationRequest {
     gate: Arc<dyn PublicationGate>,
     path: ObjectPath,
+    note: ObjectNote,
 }
 impl PublicationRequest {
-    pub(crate) fn new(gate: Arc<dyn PublicationGate>, path: ObjectPath) -> Self {
-        Self { gate, path }
+    pub(crate) fn new(gate: Arc<dyn PublicationGate>, path: ObjectPath, note: ObjectNote) -> Self {
+        Self { gate, path, note }
+    }
+    /// What this device tells a storage service of the object.
+    pub(crate) fn note(&self) -> &ObjectNote {
+        &self.note
     }
     /// Check again after waiting for credentials or a transfer permit, directly
     /// before starting the provider request. Success grants no reusable permit.

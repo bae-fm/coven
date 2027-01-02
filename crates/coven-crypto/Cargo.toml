@@ -8,12 +8,10 @@ description = "coven's store keys, circle keys, member keys, cryptography and ke
 
 [dependencies]
 coven-foundation.workspace = true
-argon2 = { workspace = true, features = ["zeroize"] }
 chacha20poly1305 = { workspace = true, features = ["alloc", "zeroize"] }
 chacha20 = { workspace = true, features = ["cipher", "xchacha", "zeroize"] }
 ed25519-dalek = { workspace = true, features = ["fast", "zeroize"] }
 x25519-dalek = { workspace = true, features = ["static_secrets", "zeroize"] }
-getrandom.workspace = true
 hex.workspace = true
 hkdf.workspace = true
 hmac = { workspace = true, features = ["zeroize"] }
@@ -21,15 +19,21 @@ subtle.workspace = true
 # The V4 signature an S3 request carries, and the checksums S3 states (§20.7).
 percent-encoding.workspace = true
 time.workspace = true
-crc-fast.workspace = true
-sha1.workspace = true
 sha2 = { workspace = true, features = ["zeroize"] }
 zeroize = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
-keyring-core.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 uuid.workspace = true
+
+# A service that runs as WebAssembly has no random source, keeps no key and
+# checks no provider's transfer.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+argon2 = { workspace = true, features = ["zeroize"] }
+crc-fast.workspace = true
+getrandom.workspace = true
+keyring-core.workspace = true
+sha1.workspace = true
+tracing.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 apple-native-keyring-store = { workspace = true, features = ["protected"] }

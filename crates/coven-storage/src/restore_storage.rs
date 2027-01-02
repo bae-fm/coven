@@ -24,8 +24,8 @@ pub enum CodeGrant {
     /// At an S3 location, the member's key, when the person's own device gives
     /// the one it holds.
     S3Key(S3Credentials),
-    /// At a computer that keeps the store, the signature of a pairing code's
-    /// [`coven_crypto::CodeStatement`].
+    /// Where a computer or a storage service keeps the store, the signature of a
+    /// pairing code's [`coven_crypto::CodeStatement`].
     Statement(Signature),
 }
 
@@ -50,13 +50,14 @@ impl RestoreStorage {
     }
 
     /// Pack the location and then, on S3, whether a key follows and the key,
-    /// or, for a computer that keeps the store, whether a signature follows
+    /// or, for a computer or a storage service that keeps the store, whether a signature follows
     /// and the signature (format.md D13), in zeroizing storage.
     pub fn encode(&self) -> Result<SecretBytes, StorageError> {
         self.location.validate()?;
         let provider = self.location.provider();
         match (&self.grant, provider) {
-            (CodeGrant::Nothing, _) | (CodeGrant::Statement(_), CloudProvider::OwnComputer) => {}
+            (CodeGrant::Nothing, _) => {}
+            (CodeGrant::Statement(_), provider) if provider.judges_devices() => {}
             (CodeGrant::S3Key(key), CloudProvider::S3) => key.validate()?,
             (CodeGrant::S3Key(_) | CodeGrant::Statement(_), _) => {
                 return Err(StorageFailure::InvalidConfiguration
@@ -72,9 +73,9 @@ impl RestoreStorage {
                 }
                 // The other locations have no room for a grant.
                 CodeGrant::Nothing => match provider {
-                    CloudProvider::S3 | CloudProvider::OwnComputer => {
-                        out.option(None::<()>, |_, ()| Ok(()))
-                    }
+                    CloudProvider::S3
+                    | CloudProvider::OwnComputer
+                    | CloudProvider::StorageService => out.option(None::<()>, |_, ()| Ok(())),
                     CloudProvider::Dropbox | CloudProvider::OneDrive | CloudProvider::CloudKit => {
                         Ok(())
                     }
@@ -89,7 +90,7 @@ impl RestoreStorage {
         let location = StorageConfig::unpack(&mut input)?;
         let grant = match location.provider() {
             CloudProvider::S3 => input.option(S3Credentials::unpack)?.map(CodeGrant::S3Key),
-            CloudProvider::OwnComputer => input
+            CloudProvider::OwnComputer | CloudProvider::StorageService => input
                 .option(|input| input.bytes().map(Signature::from_bytes))?
                 .map(CodeGrant::Statement),
             CloudProvider::Dropbox | CloudProvider::OneDrive | CloudProvider::CloudKit => None,
