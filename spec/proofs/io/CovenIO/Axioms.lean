@@ -14,6 +14,7 @@ import CovenIO
 #print axioms CovenIO.Downloads.committed_range_checked
 #print axioms CovenIO.Downloads.runs_again_by_itself
 #print axioms CovenIO.Downloads.lost_connection_runs_again
+#print axioms CovenIO.Downloads.disk_waits_for_the_app
 #print axioms CovenIO.Downloads.waits_for_the_app
 #print axioms CovenIO.Downloads.absence_waits_for_the_app
 #print axioms CovenIO.Downloads.eviction_keeps_pending

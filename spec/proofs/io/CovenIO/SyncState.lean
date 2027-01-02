@@ -156,8 +156,8 @@ def Failure.byItself : Failure → Bool
 
 /-- A local failure, as `LocalFailure` names it. -/
 inductive Local
-  | database | diskFull | diskDenied | diskOther | keyCustody | crypto | operation | shutdown
-  | bug
+  | database | diskFull | diskDenied | fileTooLarge | diskOther | keyCustody | crypto
+  | operation | shutdown | bug
   deriving DecidableEq, Repr
 
 /-- Why a device isn't in the store (`Removal`, §13.2, §14.1). -/
@@ -260,7 +260,8 @@ def Reason.byItself : Reason → Bool
   | .storage f _ => f.byItself
   | .failed l =>
       match l with
-      | .database | .diskFull | .diskDenied | .diskOther | .keyCustody | .shutdown | .bug => true
+      | .database | .diskFull | .diskDenied | .fileTooLarge | .diskOther | .keyCustody
+      | .shutdown | .bug => true
       | .crypto | .operation => false
   | .cleanup _ c => c.byItself
   | _ => false

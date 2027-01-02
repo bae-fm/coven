@@ -46,7 +46,9 @@ not, changes what a download left pending (`read_keeps_pending`). A failure
 that clears by itself, as a lost connection does
 (`lost_connection_runs_again`), runs the download again with no one asking
 (`runs_again_by_itself`), and any other waits for the app
-(`waits_for_the_app`). A timeout or connection failure cannot be reported as a
+(`waits_for_the_app`). Of the disk's failures, a full disk, a folder or file
+that the system refuses and a file too large for the volume wait for the app,
+and any other runs the download again (`disk_waits_for_the_app`). A timeout or connection failure cannot be reported as a
 missing file, and a confirmed absence at the path a record's coordinates name
 waits for the app, never for an upload (`absence_waits_for_the_app`):
 coordinates say cloud only once storage confirmed the bytes (§17.2).

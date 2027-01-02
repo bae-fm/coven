@@ -1,4 +1,5 @@
 import CovenIO.Storage
+import CovenIO.SyncState
 import CovenStorage.Files
 
 namespace CovenIO.Downloads
@@ -10,7 +11,9 @@ inductive Clears where
 
 /-- Provider failures use the shared three classes (§17.9; Rust `storage_clears`). -/
 inductive Reason where
-  | noStorage | network | disk | database
+  | noStorage | network
+  /-- This device's disk, its database or coven itself failed. -/
+  | failed (failure : SyncState.Local)
   | storage (clears : Clears)
   | unavailable (reason : CovenStorage.Files.MissingReason)
   | key (parent : Path)
@@ -22,13 +25,20 @@ inductive Reason where
 /-- Whether trying a failed download again can clear its failure with nobody
 acting (§17.8; Rust `PendingRecord::retry` for `PendingSubject::Download`): a
 request that got no answer, a provider failure that clears by itself, a wait
-for a key or for this device's database, and an original that the computer
-keeping the store can't read yet. The download then waits for its next try. Any
-other failure ends it as failed until the app retries it: a full disk, no
-access, no storage, a file gone from storage, and bytes that don't check out. -/
+for a key, a failed database or key store, coven shutting down, a bug in coven,
+a disk failure that the next three don't name, and an original that the
+computer keeping the store can't read yet. The download then waits for its next
+try. Any other failure ends it as failed until the app retries it: a full disk,
+a folder or file that the system refuses, a file too large for the volume,
+failed cryptographic work, failed operation state, no access, no storage, a
+file gone from storage, and bytes that don't check out. -/
 def clearsByItself : Reason → Bool
-  | .network | .storage .byItself | .database | .key _ | .unavailable (.original _) => true
-  | .storage .byPerson | .storage .never | .noStorage | .disk | .unavailable .lost
+  | .network | .storage .byItself | .key _ | .unavailable (.original _) => true
+  | .failed l =>
+      match l with
+      | .database | .diskOther | .keyCustody | .shutdown | .bug => true
+      | .diskFull | .diskDenied | .fileTooLarge | .crypto | .operation => false
+  | .storage .byPerson | .storage .never | .noStorage | .unavailable .lost
   | .unavailable (.source _) | .authentication | .contentHash | .update => false
 
 /-- Before decrypting the row there is a pending write/snapshot subject, no
@@ -94,7 +104,7 @@ structure Attempt where
   fetched : Except Reason Unit
   authenticated : Bool
   hashMatches : Bool
-  diskCommitted : Bool
+  disk : Except SyncState.Local Unit
   databaseCommitted : Bool
   range : Range
   chunks : Nat
@@ -106,8 +116,8 @@ def Attempt.checks (a : Attempt) : List (Except Reason Unit) :=
   [a.fetched,
    if a.authenticated then .ok () else .error .authentication,
    if !a.last || a.hashMatches then .ok () else .error .contentHash,
-   if a.diskCommitted then .ok () else .error .disk,
-   if a.databaseCommitted then .ok () else .error .database]
+   a.disk.mapError .failed,
+   if a.databaseCommitted then .ok () else .error (.failed .database)]
 
 /-- A read's verified range, kept as it commits. A read records nothing and
 settles nothing: what a download waits for is the download's (§17.7). -/
@@ -207,11 +217,11 @@ theorem completion_has_all_ranges (s : State) (attempt : Attempt)
 
 theorem committed_range_checked (a : Attempt) (success : first a.checks = none) :
     a.authenticated = true ∧ (a.last = true → a.hashMatches = true) ∧
-      a.diskCommitted = true ∧ a.databaseCommitted = true := by
+      a.disk = .ok () ∧ a.databaseCommitted = true := by
   cases hf : a.fetched <;> cases ha : a.authenticated <;>
     cases hl : a.last <;> cases hh : a.hashMatches <;>
-    cases hd : a.diskCommitted <;> cases hb : a.databaseCommitted <;>
-    simp_all [Attempt.checks, first]
+    cases hd : a.disk <;> cases hb : a.databaseCommitted <;>
+    simp_all [Attempt.checks, first, Except.mapError]
 
 /-- Eviction takes a range of an unpinned file. -/
 def evict (s : State) (index : Nat) : State :=
@@ -232,6 +242,14 @@ theorem runs_again_by_itself (s : State) (reason : Reason) (failed : s.pending =
   simp [runsAgain, failed, clears]
 
 theorem lost_connection_runs_again : clearsByItself .network = true := rfl
+
+/-- §17.7: of the disk's failures, a download waits for the app exactly over a
+full disk, a folder or file that the system refuses and a file too large for
+the volume, which trying again can't change. -/
+theorem disk_waits_for_the_app (l : SyncState.Local)
+    (disk : l ∈ [.diskFull, .diskDenied, .fileTooLarge, .diskOther]) :
+    clearsByItself (.failed l) = false ↔ l ≠ .diskOther := by
+  cases l <;> simp_all [clearsByItself]
 
 /-- Any other failure waits for the app, which can always retry it. -/
 theorem waits_for_the_app (s : State) (reason : Reason) (failed : s.pending = some reason)

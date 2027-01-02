@@ -53,7 +53,8 @@ async fn io_differential_download() {
         let saved = cache.with_file_name("saved-cache");
         if !disk {
             // A file where the cache directory belongs causes a real local
-            // persistence failure without depending on the process's UID.
+            // persistence failure without depending on the process's UID. It is
+            // `LocalFailure::DiskOther`, which a download tries again by itself.
             if cache.exists() {
                 std::fs::rename(&cache, &saved).unwrap();
             }
@@ -69,7 +70,7 @@ async fn io_differential_download() {
             "waits": left == Some(DownloadState::Retrying),
             "failed": left == Some(DownloadState::Failed)}));
         inputs.push(serde_json::json!({"check":"download", "pin":pin, "fetched":fetched,
-            "authenticated":authenticated, "hash":hash, "disk":disk}));
+            "authenticated":authenticated, "hash":hash, "disk":(!disk).then_some("diskOther")}));
         if !disk {
             std::fs::remove_file(&cache).unwrap();
             if saved.exists() {

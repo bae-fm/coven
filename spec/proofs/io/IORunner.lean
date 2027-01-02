@@ -48,23 +48,38 @@ private def retained (j : Json) : Except String Json := do
       ("refused", toJson (download.pending == some .authentication))])
   return toJson output
 
+/-- Each local failure by its name in `LocalFailure`. -/
+private def locals : List (String × SyncState.Local) := [
+    ("database", .database), ("diskFull", .diskFull), ("diskDenied", .diskDenied),
+    ("fileTooLarge", .fileTooLarge), ("diskOther", .diskOther), ("keyCustody", .keyCustody),
+    ("crypto", .crypto), ("operation", .operation), ("shutdown", .shutdown),
+    ("bug", .bug)]
+
+private def named {α : Type} (table : List (String × α)) (what name : String) : Except String α :=
+  match table.lookup name with
+  | some value => .ok value
+  | none => .error s!"unknown {what} {name}"
+
 /-- Whole-object dispositions project the actual provider, authentication and
 local byte-commit results into Downloads' ordered checks, for a read or a pin
 of a file nothing is pending for. A transport failure wins even when an
 earlier chunk already proved the contents invalid. A pin's attempt is one run of
-its download, and the write that follows a successful one ends it. Answers
+its download, and the write that follows a successful one ends it. `disk` is
+the local failure that the disk's commit meets, or null. Answers
 whether the file is whole here, and whether the download failed or `waits` for
 its next try. -/
 private def download (j : Json) : Except String Json := do
   let fetched ← j.getObjValAs? Bool "fetched"
   let authenticated ← j.getObjValAs? Bool "authenticated"
   let hashMatches ← j.getObjValAs? Bool "hash"
-  let diskCommitted ← j.getObjValAs? Bool "disk"
+  let diskJson ← j.getObjVal? "disk"
+  let disk ← if diskJson.isNull then pure (.ok ())
+    else .error <$> named locals "local failure" (← diskJson.getStr?)
   let pin ← j.getObjValAs? Bool "pin"
   let attempt : Downloads.Attempt := {
     path := .slot 1
     fetched := if fetched then .ok () else .error .network
-    authenticated, hashMatches, diskCommitted
+    authenticated, hashMatches, disk
     databaseCommitted := true
     range := ⟨0, [1]⟩
     chunks := 1
@@ -375,17 +390,6 @@ private def reasons : List (String × Reason) := [
     ("removedMember", .removed .member),
     ("neverAdmitted", .removed .neverAdmitted),
     ("memberKeysReplaced", .memberKeysReplaced)]
-
-private def locals : List (String × Local) := [
-    ("database", .database), ("diskFull", .diskFull), ("diskDenied", .diskDenied),
-    ("diskOther", .diskOther), ("keyCustody", .keyCustody),
-    ("crypto", .crypto), ("operation", .operation), ("shutdown", .shutdown),
-    ("bug", .bug)]
-
-private def named {α : Type} (table : List (String × α)) (what name : String) : Except String α :=
-  match table.lookup name with
-  | some value => .ok value
-  | none => .error s!"unknown {what} {name}"
 
 private def failure (j : Json) : Except String CovenIO.SyncState.Failure := do named failures "failure" (← j.getStr?)
 
