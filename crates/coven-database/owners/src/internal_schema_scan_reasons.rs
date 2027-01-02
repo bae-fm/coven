@@ -143,6 +143,9 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ("coven_downloading", "SELECT * FROM coven_downloading", "d") => Some(
             "the files being downloaded to keep whole, one per download in flight, from this process's memory",
         ),
+        ("coven_running_download", "SELECT * FROM coven_running_download", "c") => {
+            Some("the one download that runs, from this process's memory")
+        }
         (
             "coven_download_phases",
             "SELECT * FROM coven_download_phases",

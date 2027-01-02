@@ -370,6 +370,56 @@ async fn a_download_with_no_answer_holds_the_ones_behind_it() {
     f.close().await;
 }
 
+/// The app reads which of its downloads runs by its name, and none once it
+/// stopped (§4).
+#[tokio::test]
+async fn the_download_that_runs_is_named_while_it_runs() {
+    let f = Fixture::new(Provenance::AppProvided).await;
+    let first = f.uploaded("first", vec![5; CHUNK]).await;
+    let second = f.uploaded("second", vec![6; CHUNK]).await;
+    f.files.stop_background_for_counts().await;
+    ask_group(&f, "first", &[&first]).await;
+    ask_group(&f, "second", &[&second]).await;
+    let meanwhile = async {
+        assert_eq!(running(&f).await, ["second"]);
+        f.set_downloads_paused(true).await;
+    };
+    f.stopped_at(&second, 1, meanwhile).await;
+    assert!(running(&f).await.is_empty());
+    f.close().await;
+}
+
+/// A download that failed no longer runs, though coven has not yet told its
+/// end (§4).
+#[tokio::test]
+async fn a_failed_download_does_not_run_before_its_end_is_told() {
+    let f = Fixture::new(Provenance::AppProvided).await;
+    let lost = f.uploaded("lost", vec![5; CHUNK]).await;
+    f.files.stop_background_for_counts().await;
+    f.storage.delete(&f.path(&lost)).await.unwrap();
+    ask_group(&f, "album", &[&lost]).await;
+    f.files.inner.run_downloads().await.unwrap();
+    let (failed, _) = f.download("album").await.unwrap();
+    assert_eq!(failed.state, DownloadState::Failed);
+    let _telling = f.files.inner.database.running_download(failed.id).unwrap();
+    assert!(running(&f).await.is_empty());
+    f.close().await;
+}
+
+/// The names that `coven_running_download` lists.
+async fn running(f: &Fixture) -> Vec<String> {
+    f.database
+        .read(|sql| {
+            Ok::<_, coven_database::DbError>(sql.query(
+                "SELECT name FROM coven_running_download",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
 /// The computer that keeps the store can't read a file's original: its
 /// download waits with that file, a minute after the first failure, and the
 /// one behind it goes on (§20.3).

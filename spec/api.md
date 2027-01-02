@@ -4406,7 +4406,7 @@ let moved = handle
   histories need not match between devices (§10).
 - Offer a removed row elsewhere with the same key (§8.4); copying to a new key
   can produce two rows. Published owner and unique claims follow slot order.
-- *Coven's state in SQL.* App SQL reads twenty-two views of coven's own tables
+- *Coven's state in SQL.* App SQL reads twenty-three views of coven's own tables
   and nine tables, `coven_files`, `coven_pins`, `coven_pin_requests`,
   `coven_moves`, `coven_upload_queue`, `coven_downloads`, `coven_pending`,
   `coven_library_bytes` and `coven_archive_bytes`, on every handle, in reads,
@@ -4457,8 +4457,11 @@ let moved = handle
   live query that reads either runs again as an upload it shows starts or ends.
   So does whether a stored file is being downloaded whole, for a pin or for a
   move to this device, which `coven_downloading` reads, again as each download
-  it shows starts or ends. A read-only handle transfers nothing, and shows
-  every file waiting and none downloading.
+  it shows starts or ends. `coven_running_download` names the download the app
+  asked for that this process runs now, from a table that the download worker
+  keeps in memory. A live query that reads the view runs again as a download
+  starts or ends. A read-only handle transfers nothing: it shows every file
+  waiting and none downloading, and `coven_running_download` has no row in it.
 - `coven_downloads` lists each download the app asked for, and
   `coven_download_phases` what each is doing ([§17.8](coven.md#178-cache-and-pinning)).
   Ben's Storage screen sorts and filters his albums by a download's kind and
@@ -4525,7 +4528,7 @@ let moved = handle
 - *The app's schema outside a store, in tests.* With the test-utils feature,
   `make_readable_objects` makes every object app SQL reads, on a connection a
   test opened itself, outside any store, as every store makes it: the eight
-  tables above, `coven_library_bytes` with its rows at no bytes, and the twenty
+  tables above, `coven_library_bytes` with its rows at no bytes, and the
   views. The function also makes the tables of coven's own that the views read
   or that the test writes below fill, all empty but three: the database's table
   of the last pass and the last synced time, with its one row from a store's
@@ -4696,6 +4699,7 @@ let moved = handle
 | | `files` | how many files the app named |
 | | `size` | their sizes in bytes together, as they were when the app asked, so they outlast the files' records |
 | `coven_downloading`: each stored file this process is downloading whole now, for a pin or a move to this device (E8); never stored | `file` | the file's id |
+| `coven_running_download`: the download this process runs now, one row at most ([§4](coven.md#4-writing-locally)); never stored | `name` | the name the app gave it, as in `coven_downloads` |
 | `coven_device_only_placed`: each file whose copy a move to this device has placed and not yet switched (E8) | `file` | the file's id |
 | `coven_transfers`: each transfer asked for since transfers of its kind were last idle ([§4](coven.md#4-writing-locally)). A row outlasts its transfer's queue, and the write that begins a transfer of an idle kind deletes the kind's earlier rows. A kind of download is idle while none of it is queued, running or retrying, and uploads while `coven_upload_queue` is empty | `kind` | `upload`, `pin` or `move` |
 | | `name` | for an upload its file's id, as in `coven_uploads`; for a pin or a move its download's name |

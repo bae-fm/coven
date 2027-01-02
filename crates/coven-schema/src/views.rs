@@ -44,7 +44,7 @@ macro_rules! transfer_holds {
 /// tables coven keeps for the app's triggers to follow
 /// (`pins.rs`, `pin_requests.rs`, `moves.rs`, `upload_queue.rs`, `pending.rs`),
 /// and the sizes of the store's own files (`local_bytes_schema.rs`).
-pub const READABLE: [&str; 31] = [
+pub const READABLE: [&str; 32] = [
     crate::FILES,
     "coven_file_reads",
     "coven_user_files",
@@ -57,6 +57,7 @@ pub const READABLE: [&str; 31] = [
     "coven_network",
     "coven_sending",
     "coven_downloading",
+    "coven_running_download",
     "coven_device_only_placed",
     "coven_cache_bytes",
     "coven_library_bytes",
@@ -286,6 +287,15 @@ pub(crate) const SCHEMA: &str = concat!(
         SELECT f.file
         FROM _coven_downloading AS d
         CROSS JOIN _coven_stored_files AS f ON f.device=d.device AND f.object=d.object;",
+    // The download the app asked for that this process runs now, by its name:
+    // one row at most, which a read finds without working out what each other
+    // download is doing, as `coven_download_phases` does. A failed one is over,
+    // though its row in memory stays until its end is told.
+    "CREATE VIEW coven_running_download(name) AS
+        SELECT d.name
+        FROM _coven_running_download AS c
+        CROSS JOIN coven_downloads AS d ON d.id=c.download
+        WHERE d.state!='failed';",
     // Each namespace's cache on this device, in bytes (§17.8): its budget,
     // its chunks and headers (`cached`), which the budget counts, its
     // pinned whole copies (`pinned`), which it doesn't, and the partial

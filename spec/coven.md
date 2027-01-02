@@ -537,9 +537,10 @@ each is doing and which copies it has placed, which files this device keeps
 pinned, how many bytes each namespace's cache holds, what can't proceed, how
 sync is going, how the app's admin operations ended, who the members are, and
 which circles this member is in.
-So the app's SQL can read it through twenty-two views, `coven_uploads`,
+So the app's SQL can read it through twenty-three views, `coven_uploads`,
 `coven_upload_phases`, `coven_sending`, `coven_download_phases`,
-`coven_downloading`, `coven_device_only_placed`, `coven_transfers`,
+`coven_downloading`, `coven_running_download`, `coven_device_only_placed`,
+`coven_transfers`,
 `coven_upload_pause`, `coven_download_pause`, `coven_network`,
 `coven_cache_bytes`, `coven_sync_state`,
 `coven_sync_status`, `coven_retry_effect`,
@@ -722,7 +723,7 @@ runs again as a download it shows starts or ends, and a reopened store lists
 none. A read that fetches a range into the cache isn't downloading a file
 whole, so it isn't listed.
 
-App SQL reaches uploads and downloads in flight through these three views.
+App SQL reaches the files in flight through these three views.
 The tables behind them are coven's own, so app SQL that reads one, or an app's
 view or trigger that does, fails with `InternalTable`, as for every table of
 coven's. A read-only handle transfers nothing, so it shows every file waiting
@@ -738,6 +739,15 @@ in the read, from the download's row, from whether this process runs it and
 from what holds every transfer. Ben's Storage screen sorts his albums by their
 place in `coven_downloads`, and reads from the view that the first is
 downloading and the second waits for its turn.
+
+`coven_download_phases` computes a download's phase in each read of it. Ben's list of 1,000
+albums shows which one downloads and which ones wait or failed, and a download's
+`state` in `coven_downloads` says all of it but which one runs.
+`coven_running_download` names that one, from the table in memory,
+`_coven_running_download`, that the phase reads too. The view has one row at
+most, so a read that only asks which download runs finds the row without
+computing what each other download is doing. A failed download has no row. A live
+query of the view runs again as a download starts or ends.
 
 `coven_device_only_placed` lists each file whose copy a move to this device has
 placed at its final path, until the write that switches the move's files, or
@@ -16402,8 +16412,8 @@ device consistent with the database.
   `sqlite_autoindex_` prefix before the table name.
 - The views the app's SQL reads use the `coven_` prefix: `coven_uploads`,
   `coven_upload_phases`, `coven_sending`, `coven_download_phases`,
-  `coven_downloading`, `coven_device_only_placed`, `coven_transfers`,
-  `coven_upload_pause`, `coven_download_pause`, `coven_network`,
+  `coven_downloading`, `coven_running_download`, `coven_device_only_placed`,
+  `coven_transfers`, `coven_upload_pause`, `coven_download_pause`, `coven_network`,
   `coven_cache_bytes`, `coven_sync_state`, `coven_sync_status`,
   `coven_retry_effect`, `coven_invites`, `coven_operations`,
   `coven_file_reads`, `coven_user_files`, `coven_members`, `coven_devices`, `coven_circles` and
