@@ -157,3 +157,34 @@ async fn service_live_large_object() {
     assert_eq!(ended.failure(), StorageFailure::SessionExpired);
     live.end().await;
 }
+
+/// The service ends the uploads that a device left, first as the device asks
+/// for its own and then as a slot removes the device, which hears why.
+#[tokio::test]
+#[ignore = "COVEN_LIVE_SERVICE_ENV: a storage service whose permits this run can sign"]
+async fn service_live_ended_uploads() {
+    let live = Live::with_devices().await;
+    let file = |number| ObjectPath::file(live.store, ANAS_PHONE, ObjectId(Uuid::from_u128(number)));
+    let length = 2 * PART as u64 + 5;
+    let mut left = live.phone.begin_upload(&file(1), length).await.unwrap();
+    live.phone.resume_upload(&mut left).await.unwrap();
+    live.phone.end_device_uploads(live.store, ANAS_PHONE).await.unwrap();
+    let ended = live.phone.resume_upload(&mut left).await.unwrap_err();
+    assert_eq!(ended.failure(), StorageFailure::SessionExpired);
+
+    // An upload under way counts as used, and its end gives the room back.
+    let used = async || live.ana.storage_amount().await.unwrap().used;
+    let before = used().await;
+    let mut left = live.phone.begin_upload(&file(2), length).await.unwrap();
+    live.phone.resume_upload(&mut left).await.unwrap();
+    assert_eq!(used().await, before + length);
+    let removed = MembershipChange::RemoveDevice { device: ANAS_PHONE };
+    let (note, unheard) = (ObjectNote::Membership(removed), ByteProgress::unread());
+    live.ana.create_reporting(&live.slot(3), b"an entry", &note, &unheard).await.unwrap();
+    assert_eq!(used().await, before + b"an entry".len() as u64);
+    let stop =
+        KeeperStop { kind: KeeperStopKind::DeviceRemoved, slot: NonZeroU64::new(3).unwrap() };
+    let refused = live.phone.resume_upload(&mut left).await.unwrap_err();
+    assert_eq!(refused.failure(), StorageFailure::Stopped(stop));
+    live.end().await;
+}
