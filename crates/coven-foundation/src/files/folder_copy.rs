@@ -192,7 +192,7 @@ impl CopyFolder {
             }
             #[cfg(windows)]
             {
-                folder.check_below(&path)?;
+                check_below(&folder.path, &path)?;
                 batch.add();
             }
             Ok(batch)
@@ -204,7 +204,7 @@ impl CopyFolder {
     /// its bytes: its size and modification time, which a rename keeps, for
     /// the original it becomes.
     pub async fn observe(&self, path: &Path) -> Result<ObservedFile, ObservationError> {
-        self.names(path)?;
+        names_below(&self.path, path)?;
         observe_metadata(path).await
     }
 
@@ -228,22 +228,6 @@ impl CopyFolder {
         }
     }
 
-    /// The names below the folder leading to `path`.
-    fn names<'a>(&self, path: &'a Path) -> Result<Vec<&'a std::ffi::OsStr>, FileError> {
-        let outside = |what| {
-            FileError::at("name a copy", path, io::Error::new(io::ErrorKind::InvalidInput, what))
-        };
-        let names: Vec<_> = path
-            .strip_prefix(&self.path)
-            .map_err(|_outside| outside("outside the folder"))?
-            .iter()
-            .collect();
-        if names.is_empty() {
-            return Err(outside("the folder itself"));
-        }
-        Ok(names)
-    }
-
     /// The folder holding `path`, opened one name at a time from the
     /// folder's handle without following a link, and `path`'s own name. What is
     /// on the way and is no folder any more, or is gone, refuses the path.
@@ -254,7 +238,7 @@ impl CopyFolder {
     ) -> Result<(Option<rustix::fd::OwnedFd>, &'a std::ffi::OsStr), CopyPathError> {
         use rustix::fd::AsFd;
         use rustix::fs::{Mode, OFlags};
-        let names = self.names(path)?;
+        let names = names_below(&self.path, path)?;
         let (last, folders) = names.split_last().expect("a path below the folder names something");
         let mut opened: Option<rustix::fd::OwnedFd> = None;
         let mut here = self.path.clone();
@@ -362,26 +346,10 @@ impl CopyFolder {
         }))
     }
 
-    /// Each folder between this one and `path` must still be a folder, and
-    /// not a link, just before a write by path.
-    #[cfg(windows)]
-    fn check_below(&self, path: &Path) -> Result<(), CopyPathError> {
-        let names = self.names(path)?;
-        let mut below = self.path.clone();
-        for name in &names[..names.len() - 1] {
-            below.push(name);
-            match on_the_way(&below)? {
-                OnTheWay::Folder => {}
-                OnTheWay::Absent => return Err(CopyPathError::NotAFolder(below)),
-            }
-        }
-        Ok(())
-    }
-
     #[cfg(windows)]
     fn make_folder(&self, path: &Path) -> Result<bool, CopyPathError> {
         let at = |source: io::Error| FileError::at("create folder", path, source);
-        self.check_below(path)?;
+        check_below(&self.path, path)?;
         match fs::create_dir(path) {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -394,7 +362,7 @@ impl CopyFolder {
     #[cfg(windows)]
     fn make_copy(&self, temporary: PathBuf) -> Result<CopyWriter, CopyPathError> {
         let at = |source: io::Error| FileError::at("create copy", &temporary, source);
-        self.check_below(&temporary)?;
+        check_below(&self.path, &temporary)?;
         let file = create_new(&temporary).map_err(at)?;
         Ok(self.writer(temporary, file))
     }
@@ -402,7 +370,7 @@ impl CopyFolder {
     #[cfg(windows)]
     fn find_copy(&self, path: PathBuf) -> Result<Option<CopyWriter>, CopyPathError> {
         let at = |source: io::Error| FileError::at("open copy", &path, source);
-        self.check_below(&path)?;
+        check_below(&self.path, &path)?;
         match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_file() => {}
             Ok(_) => {
@@ -419,11 +387,43 @@ impl CopyFolder {
     fn writer(&self, path: PathBuf, file: fs::File) -> CopyWriter {
         CopyWriter {
             file: Arc::new(tokio::sync::Mutex::new(file)),
-            folder: self.clone_handle(),
+            folder: self.path.clone(),
             path,
             bugs: self.bugs.clone(),
         }
     }
+}
+
+/// The names below `folder`, the folder the person picked, leading to `path`.
+fn names_below<'a>(folder: &Path, path: &'a Path) -> Result<Vec<&'a std::ffi::OsStr>, FileError> {
+    let outside = |what| {
+        FileError::at("name a copy", path, io::Error::new(io::ErrorKind::InvalidInput, what))
+    };
+    let names: Vec<_> = path
+        .strip_prefix(folder)
+        .map_err(|_outside| outside("outside the folder"))?
+        .iter()
+        .collect();
+    if names.is_empty() {
+        return Err(outside("the folder itself"));
+    }
+    Ok(names)
+}
+
+/// Each folder between `folder` and `path` must still be a folder, and not a
+/// link, just before a write by path.
+#[cfg(windows)]
+fn check_below(folder: &Path, path: &Path) -> Result<(), CopyPathError> {
+    let names = names_below(folder, path)?;
+    let mut below = folder.to_owned();
+    for name in &names[..names.len() - 1] {
+        below.push(name);
+        match on_the_way(&below)? {
+            OnTheWay::Folder => {}
+            OnTheWay::Absent => return Err(CopyPathError::NotAFolder(below)),
+        }
+    }
+    Ok(())
 }
 
 fn plan(folder: &Path, paths: &[RelativePath]) -> Result<CopyPlan, CopyPathError> {
@@ -535,8 +535,10 @@ pub struct CopyWriter {
     parent: Arc<rustix::fd::OwnedFd>,
     #[cfg(unix)]
     name: std::ffi::OsString,
+    /// The folder the person picked: the rename checks the folders below it
+    /// for links.
     #[cfg(windows)]
-    folder: CopyFolder,
+    folder: PathBuf,
     /// Where a panic in a write its caller stopped waiting for goes (E15).
     bugs: BugSinkRef,
 }
@@ -610,8 +612,10 @@ pub struct WrittenCopy {
     parent: Arc<rustix::fd::OwnedFd>,
     #[cfg(unix)]
     name: std::ffi::OsString,
+    /// The folder the person picked: the rename checks the folders below it
+    /// for links.
     #[cfg(windows)]
-    folder: CopyFolder,
+    folder: PathBuf,
     /// Where a panic in the rename goes once its caller stopped waiting (E15).
     bugs: BugSinkRef,
 }
@@ -649,9 +653,9 @@ impl WrittenCopy {
         }
         #[cfg(windows)]
         {
-            let (folder, from) = (self.folder.clone_handle(), self.path.clone());
+            let (folder, from) = (self.folder.clone(), self.path.clone());
             blocking("rename copy", &self.bugs, move || -> Result<(), CopyPathError> {
-                folder.check_below(&to)?;
+                check_below(&folder, &to)?;
                 rename_new(&from, &to)
                     .map_err(|source| FileError::at("rename copy", &to, source).into())
             })

@@ -9,7 +9,6 @@ use coven_builder::test_support::*;
 use coven_foundation::clock::within;
 use coven_storage::ObjectPath;
 use coven_storage::Storage;
-use std::path::Path;
 
 #[path = "support/device_only.rs"]
 mod device_only;
@@ -163,7 +162,7 @@ async fn a_name_that_isnt_utf8_travels_as_the_text_that_shows_it() {
     std::fs::write(&original, b"latin-1 track").unwrap();
     let prepared =
         prepare_user_file(&original, &coven::FileLease::for_test().await, |_| {}).await.unwrap();
-    let name = path_text(Path::new(original.file_name().unwrap()));
+    let name = path_text(std::path::Path::new(original.file_name().unwrap()));
     assert_eq!(name, r"Caf\xE9.flac");
     let file = ana
         .handle
