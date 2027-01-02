@@ -31,9 +31,6 @@ const PIECE: usize = 1024 * 1024;
 struct MoveRun<'a> {
     owner: &'a Arc<FilesInner>,
     folder: Arc<CopyFolder>,
-    /// Whether an earlier run recorded the copies, and so may have placed one
-    /// without recording it.
-    earlier: bool,
     /// The place of the app's budget that each file's stream takes in turn. A
     /// copy's writer is outside the budget.
     lease: FileLease,
@@ -52,7 +49,8 @@ struct CopyBytes {
 impl FilesInner {
     /// One run of a move (§17.3). It makes the folders the copies need,
     /// writes each copy under a temporary name in its final folder, checks it
-    /// against the file's content hash and renames it once synced, and then
+    /// against the file's content hash, records it once synced and renames it,
+    /// and then
     /// switches each file to its copy and ends the download in one write. A
     /// stop is heard while it waits for bytes and between steps. A step that
     /// makes a name, or writes under one, runs to its end with its record once
@@ -80,11 +78,17 @@ impl FilesInner {
         let folder = CopyFolder::open(folder.to_owned(), self.database.bugs().clone())
             .await
             .map_err(|error| whole(error.into()))?;
+        // A move of this name that the app replaced may still lose its copies.
+        tokio::select! {
+            biased;
+            () = told(stopped) => return Ok(Ran::Stopped),
+            () = self.database.copies_removed() => {}
+        }
         let found = copies_of(self, download, &folder, files, &refs).await.map_err(whole)?;
-        let Some((writing, earlier, copies)) = found else {
+        let Some((writing, copies)) = found else {
             return Ok(Ran::Stopped);
         };
-        let run = MoveRun { owner: self, folder: Arc::new(folder), earlier, lease, writing };
+        let run = MoveRun { owner: self, folder: Arc::new(folder), lease, writing };
         run.make_folders(&copies).await.map_err(whole)?;
         let mut batch = FlushBatch::new(self.database.bugs().clone());
         for file in &refs {
@@ -156,32 +160,11 @@ impl MoveRun<'_> {
                 }
             }
         }
-        let (location, content) = stored(file).map_err(TransferError::from)?;
         if let Some(found) = self.folder.open_copy(copy.temporary.clone()).await? {
             let Some(bytes) = self.written(found, file, stopped).await? else {
                 return Ok(None);
             };
             return self.download(file, copy, bytes, batch, stopped).await;
-        }
-        // A quit between the rename and its record leaves the whole copy at
-        // its path. On the first run, whatever is there is someone else's.
-        if self.earlier {
-            if let Some(found) = self.folder.open_copy(copy.path.clone()).await? {
-                let Some(CopyBytes { writer, hashes, .. }) =
-                    self.written(found, file, stopped).await?
-                else {
-                    return Ok(None);
-                };
-                drop(writer);
-                let hashes = hashes.finish();
-                if hashes.content != content {
-                    return Err(CopyPathError::Exists(copy.path.clone()).into());
-                }
-                tracing::debug!(file = %file.id(), object = ?location.object(),
-                    "a move found its copy placed");
-                self.record_placed(copy, hashes).await?;
-                return Ok(Some(self.folder.join(copy.path.clone(), batch).await?));
-            }
         }
         let (folder, temporary) = (self.folder.clone(), copy.temporary.clone());
         let writer = self
@@ -314,7 +297,10 @@ impl MoveRun<'_> {
         }
     }
 
-    /// Sync the whole copy, rename it to its path and record it there.
+    /// Sync the whole copy, record it placed and rename it to its path. The
+    /// record comes first: a crash between them leaves the copy under its
+    /// temporary name, where the next run goes on from it and a removal finds
+    /// it.
     async fn place(
         &self,
         copy: &FolderCopy,
@@ -322,26 +308,17 @@ impl MoveRun<'_> {
         hashes: FileHashes,
         mut batch: FlushBatch,
     ) -> Result<FlushBatch, DownloadError> {
-        let (owner, folder, path) = (self.owner.clone(), self.folder.clone(), copy.path.clone());
+        let (owner, folder, copy) = (self.owner.clone(), self.folder.clone(), copy.clone());
         self.step("place a copy", async move {
-            writer.publish(&path, &mut batch).await?;
+            let written = writer.finish().await?;
+            let observed = folder.observe(&copy.temporary).await.map_err(DbError::from)?;
+            owner.database.place_copy(copy.path.clone(), observed, hashes).await?;
             #[cfg(test)]
-            owner.pass_move_gate(MovePoint::Renamed).await;
-            let observed = folder.observe(&path).await.map_err(DbError::from)?;
-            owner.database.place_copy(observed, hashes).await?;
+            owner.pass_move_gate(MovePoint::Recorded).await;
+            written.place(&copy.path, &mut batch).await?;
             Ok(batch)
         })
         .await
-    }
-
-    /// Record the whole copy that is at its path already.
-    async fn record_placed(
-        &self,
-        copy: &FolderCopy,
-        hashes: FileHashes,
-    ) -> Result<(), DownloadError> {
-        let observed = self.folder.observe(&copy.path).await.map_err(DbError::from)?;
-        Ok(self.owner.database.place_copy(observed, hashes).await?)
     }
 
     /// Run `work`, a step of the move named `operation`, to its end with its
@@ -378,8 +355,8 @@ fn encrypted(header: &FileHeader, done: u64) -> Result<u64, DownloadError> {
 pub(crate) enum MovePoint {
     /// A copy's bytes were just appended.
     Appended,
-    /// A copy was renamed to its path and is not yet recorded placed.
-    Renamed,
+    /// A copy was recorded placed and is not yet renamed to its path.
+    Recorded,
 }
 
 /// A test's hold on a move's run: where, the signal that it got there, and
@@ -407,8 +384,7 @@ impl FilesInner {
     }
 }
 
-/// The copies of the move, held for this run, and whether an earlier run
-/// recorded them. The first run plans and records them, which refuses a
+/// The copies of the move, held for this run. The first run plans and records them, which refuses a
 /// path through a symbolic link, one where something is already, and two
 /// that are one path. `None` when the app no longer asks for the move.
 async fn copies_of(
@@ -417,9 +393,10 @@ async fn copies_of(
     folder: &CopyFolder,
     files: &[(FileId, RelativePath)],
     refs: &[FileRef],
-) -> Result<Option<(CopiesWriting, bool, Vec<MadeCopy>)>, DownloadError> {
-    if let Some((writing, copies)) = owner.database.made_copies(download.id).await? {
-        return Ok(Some((writing, true, copies)));
+) -> Result<Option<(CopiesWriting, Vec<MadeCopy>)>, DownloadError> {
+    let made = owner.database.made_copies(download.id).await?;
+    if made.is_some() {
+        return Ok(made);
     }
     let plan = folder.plan(files.iter().map(|(_, path)| path.clone()).collect()).await?;
     let copies: Vec<FolderCopy> = plan
@@ -441,6 +418,6 @@ async fn copies_of(
     let recorded = owner.database.record_copies(download.id, copies.clone()).await?;
     Ok(recorded.map(|writing| {
         let copies = copies.into_iter().map(|copy| MadeCopy { copy, placed: None }).collect();
-        (writing, false, copies)
+        (writing, copies)
     }))
 }

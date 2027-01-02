@@ -233,7 +233,10 @@ async fn a_rename_onto_a_name_the_volume_holds_as_taken_fails_and_replaces_nothi
     let mut writer = chosen.create_copy(root.path().join(".coven-1.download")).await.unwrap();
     writer.append(b"coven's").await.unwrap();
     let published = writer
-        .publish(
+        .finish()
+        .await
+        .unwrap()
+        .place(
             &root.path().join("track.flac"),
             &mut FlushBatch::new(crate::task::HeardBugs::shared()),
         )
@@ -283,7 +286,7 @@ async fn a_copy_appears_at_its_path_only_whole() {
     writer.append(b"second").await.unwrap();
     assert!(!path.exists());
     let mut batch = FlushBatch::new(crate::task::HeardBugs::shared());
-    writer.publish(&path, &mut batch).await.unwrap();
+    writer.finish().await.unwrap().place(&path, &mut batch).await.unwrap();
     let _flushed = batch.flush().await.unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"first second");
     assert!(!temporary.exists());
@@ -291,7 +294,10 @@ async fn a_copy_appears_at_its_path_only_whole() {
     let mut writer = chosen.create_copy(album.join(".coven-2.download")).await.unwrap();
     writer.append(b"other").await.unwrap();
     assert!(writer
-        .publish(&path, &mut FlushBatch::new(crate::task::HeardBugs::shared()))
+        .finish()
+        .await
+        .unwrap()
+        .place(&path, &mut FlushBatch::new(crate::task::HeardBugs::shared()))
         .await
         .is_err());
     assert_eq!(fs::read(&path).unwrap(), b"first second");
@@ -325,7 +331,7 @@ async fn a_copy_lands_past_the_windows_path_limit() {
     let mut writer = chosen.create_copy(path.with_file_name(".coven-1.download")).await.unwrap();
     writer.append(b"bytes").await.unwrap();
     let mut batch = FlushBatch::new(crate::task::HeardBugs::shared());
-    writer.publish(path, &mut batch).await.unwrap();
+    writer.finish().await.unwrap().place(path, &mut batch).await.unwrap();
     let _flushed = batch.flush().await.unwrap();
     assert_eq!(fs::read(path).unwrap(), b"bytes");
 }
@@ -361,7 +367,13 @@ async fn a_folder_swapped_for_a_link_after_planning_redirects_nothing() {
     fs::rename(music.join("album"), root.path().join("moved")).unwrap();
     std::os::unix::fs::symlink(&elsewhere, music.join("album")).unwrap();
     let mut batch = FlushBatch::new(crate::task::HeardBugs::shared());
-    writer.publish(&music.join("album").join("track.flac"), &mut batch).await.unwrap();
+    writer
+        .finish()
+        .await
+        .unwrap()
+        .place(&music.join("album").join("track.flac"), &mut batch)
+        .await
+        .unwrap();
     // The batch syncs the folder the writer opened, wherever it is now.
     let _flushed = batch.flush().await.unwrap();
     assert!(fs::read_dir(&elsewhere).unwrap().next().is_none());
@@ -384,13 +396,17 @@ async fn removal_takes_only_what_is_as_coven_left_it() {
     let (size, modified) = facts(&kept);
     let (_, changed_at) = facts(&changed);
     fs::write(&changed, b"the person's edit").unwrap();
-    RecordedCopy::placed(changed.clone(), size, changed_at).remove().unwrap();
+    // A crash came between the record of a copy and its rename.
+    let temporary = album.join(".coven-1.download");
+    fs::write(&temporary, b"coven's").unwrap();
+    RecordedCopy::placed(temporary.clone(), changed.clone(), size, changed_at).remove().unwrap();
     assert_eq!(fs::read(&changed).unwrap(), b"the person's edit");
+    assert!(!temporary.exists());
     // A folder holding anything stays.
     let folder = MadeFolder::at(album.clone());
     folder.remove().unwrap();
     assert!(album.exists());
-    let copy = RecordedCopy::placed(kept.clone(), size, modified);
+    let copy = RecordedCopy::placed(temporary.clone(), kept.clone(), size, modified);
     copy.remove().unwrap();
     assert!(!kept.exists());
     copy.remove().unwrap();
@@ -398,5 +414,5 @@ async fn removal_takes_only_what_is_as_coven_left_it() {
     folder.remove().unwrap();
     assert!(!album.exists());
     folder.remove().unwrap();
-    RecordedCopy::writing(album.join(".coven-1.download")).remove().unwrap();
+    RecordedCopy::writing(temporary).remove().unwrap();
 }

@@ -477,14 +477,11 @@ impl PendingRecord {
                 PendingSubject::Download { .. },
                 PendingReason::FileUnavailable(FileMissingReason::Original(_)),
             ) => Retry::Automatic,
-            // Trying again can't make room on the disk or open a folder: the
-            // person does, and asks again (§17.8).
+            // Trying again can't make room on the disk or open a folder that
+            // refuses: the person does, and asks again (§17.8).
             (
                 PendingSubject::Download { .. },
-                PendingReason::Failed(
-                    LocalFailure::DiskFull | LocalFailure::DiskDenied | LocalFailure::DiskOther,
-                )
-                | PendingReason::Storage { failure: StorageFailure::File, .. },
+                PendingReason::Failed(LocalFailure::DiskFull | LocalFailure::DiskDenied),
             ) => Retry::AppAction,
             (subject, reason)
                 if matches!(

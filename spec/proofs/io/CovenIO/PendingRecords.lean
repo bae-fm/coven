@@ -7,8 +7,8 @@ or the work settles; time passing never clears it. Rust writes it with
 `save` (an upsert that changes the row only when its value, build or cause
 differs), and ends it with `clear` (the work settled), `clear_slot` and
 `clear_covered_slots` (a slot's progress), `clear_move`, `clear_operation`,
-`end_captured_raise_waits`, and `reset`, which keeps an operation's provider
-access. Opening clears every record's cause and nothing else.
+`end_captured_raise_waits`, and `reset`, which keeps the records of an
+operation's provider access and of the app's downloads. Opening clears every record's cause and nothing else.
 
 The model has the records, keyed by subject, each with the condition it names,
 the error behind it and what ends it.
@@ -19,6 +19,7 @@ the error behind it and what ends it.
 - `reopen_keeps_condition`: opening keeps every record's condition.
 - `ended_only_by_its_end`: a record is gone after an event only if the event is
   the settling of its work or the progress its record names (or a reset).
+- `reset_keeps_downloads`: a reset changes no download's record.
 - `condition_changes_only_by_save`: a record's condition changes only when an
   attempt records another.
 -/
@@ -28,6 +29,9 @@ namespace CovenIO.PendingRecords
 inductive End where
   /-- Only the work settling. -/
   | work
+  /-- Only the work settling, a reset aside: the download that the app asked
+  for, which stays in the queue. -/
+  | download
   /-- This slot's progress. -/
   | slot (n : Nat)
   /-- Coverage by a loaded snapshot that passes this slot, for a write that waits. -/
@@ -80,7 +84,9 @@ def endsRecord : Event → Record → Bool
   | .cancelMove m, x => decide (x.ends = .move m)
   | .operationMoves o, x => match x.ends with | .operation k _ => decide (k = o) | _ => false
   | .captured w, x => match x.ends with | .raise k => decide (k ≤ w) | _ => false
-  | .reset, x => match x.ends with | .operation _ true => false | _ => true
+  | .reset, x => match x.ends with
+    | .operation _ true | .download => false
+    | _ => true
   | _, _ => false
 
 def step (w : Records) : Event → Records
@@ -131,6 +137,11 @@ theorem ended_only_by_its_end (w : Records) (e : Event) (s : Nat) (x : Record)
   | operationMoves o => simp only [step, there] at gone; split at gone <;> simp_all
   | captured w' => simp only [step, there] at gone; split at gone <;> simp_all
   | reset => simp only [step, there] at gone; split at gone <;> simp_all
+
+/-- **A reset changes no download's record.** -/
+theorem reset_keeps_downloads (w : Records) (s : Nat) (x : Record)
+    (there : w s = some x) (download : x.ends = .download) : step w .reset s = some x := by
+  simp [step, there, endsRecord, download]
 
 /-- **A record's condition changes only when an attempt records another.** -/
 theorem condition_changes_only_by_save (w : Records) (e : Event) (s : Nat) (x y : Record)

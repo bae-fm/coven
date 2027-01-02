@@ -136,8 +136,8 @@ fn local_failures_retry_slots_and_passes_as_they_clear() {
 }
 
 /// An upload and a download retry by themselves what clears by itself. A download
-/// waits for the app over this device's disk, which trying again can't free
-/// (§17.8).
+/// waits for the app over a full disk, which trying again can't free, and over a
+/// folder that refuses it (§17.8).
 #[test]
 fn a_download_retries_what_an_upload_does_except_over_its_disk() {
     let (device, object) = (DeviceId(1), ObjectId(uuid::Uuid::from_u128(1)));
@@ -149,12 +149,12 @@ fn a_download_retries_what_an_upload_does_except_over_its_disk() {
         (storage(StorageFailure::Network), Retry::Automatic, Retry::Automatic),
         (storage(StorageFailure::RateLimited), Retry::Automatic, Retry::Automatic),
         (storage(StorageFailure::Corrupted), Retry::Automatic, Retry::Automatic),
-        (storage(StorageFailure::File), Retry::Automatic, Retry::AppAction),
+        (storage(StorageFailure::File), Retry::Automatic, Retry::Automatic),
         (storage(StorageFailure::Authentication), Retry::AppAction, Retry::AppAction),
         (storage(StorageFailure::Protocol), Retry::Never, Retry::Never),
         (PendingReason::Failed(LocalFailure::DiskFull), Retry::Automatic, Retry::AppAction),
         (PendingReason::Failed(LocalFailure::DiskDenied), Retry::Automatic, Retry::AppAction),
-        (PendingReason::Failed(LocalFailure::DiskOther), Retry::Automatic, Retry::AppAction),
+        (PendingReason::Failed(LocalFailure::DiskOther), Retry::Automatic, Retry::Automatic),
         (PendingReason::Waits(Prerequisite::SequenceCatchUp), Retry::Automatic, Retry::Automatic),
         (PendingReason::NoStorage, Retry::AppAction, Retry::AppAction),
         (

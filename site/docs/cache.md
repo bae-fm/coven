@@ -54,7 +54,9 @@ copies too, pinned or not. A file several records share, such as a moved row's
 new file and the one it was made over, keeps its cached copies while any of
 them is on the device. Making a file device-only takes them the same way. A
 download under way meanwhile keeps nothing: a read still returns its bytes but
-caches none, and a pin fails with `DbError::NoLongerStored`.
+caches none. A download that names the file fails, with the pending reason
+`FileUnavailable(NotStored)`, and the app cancels it or asks again for the files
+that are left.
 
 ## Reads fill the cache
 
@@ -163,24 +165,30 @@ checked bytes committed to the cache, never bytes merely received, so after a
 restart the first reads show the same progress, even before storage
 reconnects.
 
-Reads and pins of one file share its cached ranges. A call that fails
-returns its typed error at once, and progress stays at what was committed.
-Only a pin's failure goes on the pending list, as the file's one record of its
-first unmet condition: a pin is a lasting wish for the bytes. A read's failure
-goes to its caller only, since nothing is left to finish once the caller has
-it; a player shows a song it couldn't fetch offline, and the pending list
-stays empty. Ben's laptop
-is pinning a song and has two checked ranges when Wi-Fi drops. The pending list reports the network failure, progress stays
-at those two ranges, and pinning again fetches the rest. Nothing retries a
-download on its own. A final content hash that
-doesn't match instead leaves a permanent refusal (`Refused(ContentHash)`) and
-publishes no completed file or pin.
+Reads and pins of one file share its cached ranges. A read that fails returns
+its typed error at once, and nothing goes on the pending list, since nothing is
+left to finish once the caller has it: a player shows a song it couldn't fetch
+offline, and the pending list stays empty.
 
-| Pending reason | When | Next |
+A download is work that coven finishes, so its failure is a pending record, one
+for the whole download, and its bytes stay. Ben's laptop is pinning an album
+when Wi-Fi drops in the middle of a song. The platform says that there is no
+network, so the download stops and waits, records nothing, and goes on from that
+song's bytes when Wi-Fi returns. Storage that gives no answer while the device is
+online leaves a record, and coven tries again on its schedule. A failure that
+trying again can't clear fails the download. The app shows why, and
+`retry_download(name)` tries once more when the person has cleared it. A failed
+download holds back none of the others.
+
+| Pending reason | When | The download |
 | --- | --- | --- |
-| `NoStorage` | no storage connected, and none coming | |
-| `Storage { .. }` | a network or provider failure | the next read or pin tries again |
-| `FileUnavailable(Lost)` | storage confirms nothing at the path the record names | needs the app to act |
-| `FileUnavailable(Source(..))` | the original of a file this device uploads moved or changed | the upload retries |
-| `Refused(Decryption)`, `Refused(ContentHash)` | a complete chunk or the whole file failed its check | not retried on the same bytes |
-| `Failed(Disk)` | writing the local cache failed | |
+| `Storage { .. }` | no answer, a server error, a provider's cooldown, or bytes damaged on their way here (`Corrupted`) | tries again by itself |
+| `Storage { .. }` | the provider refuses the sign-in or the permission | fails |
+| `NoStorage` | no storage connected, and none coming | fails |
+| `FileUnavailable(Lost)` | storage confirms nothing at the path the record names | fails |
+| `FileUnavailable(NotStored)` | the file left the cloud, or its record went | fails |
+| `FileUnavailable(Original(..))` | the computer that keeps the store can't read the person's original | waits for it, and the next download goes on |
+| `Refused(Decryption)`, `Refused(ContentHash)` | a complete chunk or the whole file failed its check | fails |
+| `Copy { path, problem }` | a move to this device can't write a copy at the path the app named | fails |
+| `Failed(DiskFull)`, `Failed(DiskDenied)` | the disk is full, or refuses coven a folder or a file | fails |
+| `Failed(DiskOther)` | the disk failed in another way | tries again by itself |

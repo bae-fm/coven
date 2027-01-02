@@ -12495,7 +12495,7 @@ call's own error says it was a bug.
 
 Work nobody waits for has no caller to return its bug to. A store's
 long-lived workers run that way: its sync loop, a connection attempt, the
-upload worker, the account follower, the invite expiry, the network follower
+upload worker, the download worker, the account follower, the invite expiry, the network follower
 and a read-ahead. So does work a call runs as its own task once its caller
 stops waiting, such as closing a store. Such a bug goes to the app's bug sink, which the app passes
 to `Coven::new`, usually its crash reporter; every store and call of that
@@ -12524,14 +12524,18 @@ forever.
   owner ends on it, and every retry, `retry_uploads_now` and start fails
   with `WorkerFailed` until the store reopens. Sync never runs on with
   writes going out while files stay queued with no worker to send them; the
-  queued files wait with sync not running beside the failed state. The panic
-  of the account follower, which connects again at an iCloud account change,
+  queued files wait with sync not running beside the failed state. The download
+  worker's panic halts sync in the same way, and the queued downloads wait. The
+  panic of the account follower, which connects again at an iCloud account change,
   halts sync in the same way, as coven would hear no later change. When a
   failed handle ends the upload worker instead, each `retry_uploads_now`
   hears that failure. The invite expiry, the
   network follower and a read-ahead only report: the next open writes the
   expiries that passed, the network shows as last heard until the store
   closes, and the next read fetches what the read-ahead would have.
+- A panic in one download doesn't end its worker. The sink hears the bug, the
+  download waits for its next try with the record `Failed(Bug)`, and the ones
+  behind it go on ([§17.8](coven.md#178-cache-and-pinning)).
 - A worker that doesn't end can still fail on a bug. Ben's app asks
   `retry_uploads_now`, and a database call in the upload run serving it
   panics. The worker sends the bug to the sink and goes on; the retry, and

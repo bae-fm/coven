@@ -28,6 +28,13 @@ async fn stored_track(bytes: &[u8]) -> (Fixture, FileRef, tempfile::TempDir) {
     (f, file, tempfile::tempdir().unwrap())
 }
 
+/// A second stored file.
+async fn stored_second(f: &Fixture) -> FileRef {
+    let file = f.original("second", b"the second").await;
+    f.drain().await;
+    f.database.file_ref(file.id()).await.unwrap()
+}
+
 /// The names in `folder`.
 fn names(folder: &std::path::Path) -> Vec<String> {
     let mut names: Vec<_> = std::fs::read_dir(folder)
@@ -140,20 +147,61 @@ async fn a_move_goes_on_from_its_bytes_after_a_reopen() {
     f.close().await;
 }
 
-/// A quit came after a copy was renamed to its path and before its record
-/// said so: the next run finds it whole there and asks storage for nothing.
+/// Run a move of one file to `song.flac`, and put a file of someone else's at
+/// that path once the copy is recorded placed and before its rename, which
+/// fails: the state that a quit there leaves, but for that file.
+async fn stopped_before_its_rename(f: &Fixture, file: &FileRef, music: &std::path::Path) {
+    f.ask_move("album", music, &[(file.id(), "song.flac")]).await.unwrap();
+    at_point(f, MovePoint::Recorded, async {
+        std::fs::write(music.join("song.flac"), b"someone else's").unwrap();
+    })
+    .await;
+    let (download, _) = f.download("album").await.unwrap();
+    assert_eq!(download.state, DownloadState::Retrying);
+}
+
+/// Run the downloads, doing `meanwhile` while a move's run is held at `point`.
+async fn at_point(f: &Fixture, point: MovePoint, meanwhile: impl std::future::Future<Output = ()>) {
+    let (reached, reaching) = tokio::sync::oneshot::channel();
+    let (resume, resumed) = tokio::sync::oneshot::channel();
+    *f.files.inner.move_gate.lock().unwrap() = Some((point, reached, resumed));
+    let run = f.files.inner.run_downloads();
+    tokio::pin!(run);
+    tokio::select! {
+        result = &mut run => panic!("the move never got there: {result:?}"),
+        reached = reaching => reached.unwrap(),
+    }
+    meanwhile.await;
+    resume.send(()).unwrap();
+    run.await.unwrap();
+}
+
+/// A run ended after a copy's record said it was placed and before its
+/// rename: the next run renames the bytes the copy has and fetches none.
 #[tokio::test]
-async fn a_copy_renamed_before_a_quit_is_found_placed() {
+async fn a_copy_recorded_and_not_renamed_is_placed_by_the_next_run() {
     let (f, file, music) = stored_track(&track()).await;
-    f.ask_move("album", music.path(), &[(file.id(), "song.flac")]).await.unwrap();
-    f.stopped_at(&file, REQUEST as u64 + 1, f.set_downloads_paused(true)).await;
-    std::fs::remove_file(partial(music.path())).unwrap();
-    std::fs::write(music.path().join("song.flac"), track()).unwrap();
-    f.set_downloads_paused(false).await;
-    let requests = f.storage.request_count();
+    stopped_before_its_rename(&f, &file, music.path()).await;
+    std::fs::remove_file(music.path().join("song.flac")).unwrap();
+    let files = f.files.clone();
+    assert!(f.database.write(move |sql| files.retry_download(&sql, "album")).await.unwrap());
+    let before = f.storage.request_trace().len();
     f.files.inner.run_downloads().await.unwrap();
-    assert_eq!(f.storage.request_count(), requests);
+    assert!(starts_since(&f, &file, before).is_empty());
     assert!(is_here(&f, file.id()).await);
+    assert_eq!(std::fs::read(music.path().join("song.flac")).unwrap(), track());
+    f.close().await;
+}
+
+/// A move cancelled after such a run leaves nothing of its copy, and leaves
+/// the file that is someone else's at its path.
+#[tokio::test]
+async fn cancelling_removes_a_copy_recorded_and_not_renamed() {
+    let (f, file, music) = stored_track(&track()).await;
+    stopped_before_its_rename(&f, &file, music.path()).await;
+    cancel(&f, "album").await;
+    assert_eq!(names(music.path()), ["song.flac"]);
+    assert_eq!(std::fs::read(music.path().join("song.flac")).unwrap(), b"someone else's");
     f.close().await;
 }
 
@@ -204,9 +252,7 @@ async fn a_move_fails_over_a_file_that_is_there_and_leaves_it() {
 #[tokio::test]
 async fn a_move_that_fails_removes_each_copy_and_folder() {
     let (f, first, music) = stored_track(b"the first").await;
-    let second = f.original("second", b"the second").await;
-    f.drain().await;
-    let second = f.database.file_ref(second.id()).await.unwrap();
+    let second = stored_second(&f).await;
     f.storage.delete(&f.path(&second)).await.unwrap();
     let mut ends = f.files.subscribe_download_ends().unwrap();
     let files = [(first.id(), "Disc 1/first.flac"), (second.id(), "Disc 1/second.flac")];
@@ -242,6 +288,26 @@ async fn a_move_whose_read_panics_waits_and_reports_the_bug() {
     f.close().await;
 }
 
+/// The app asks for a stopped move again with one more file: the bytes of the
+/// first go, and the new move makes its copies anew.
+#[tokio::test]
+async fn a_stopped_move_asked_again_with_one_more_file_brings_both() {
+    let (f, first, music) = stored_track(&track()).await;
+    let second = stored_second(&f).await;
+    let paths = [(first.id(), "Album/first.flac"), (second.id(), "Album/second.flac")];
+    f.ask_move("album", music.path(), &paths[..1]).await.unwrap();
+    at_point(&f, MovePoint::Recorded, async {
+        std::fs::write(music.path().join("Album/first.flac"), b"someone else's").unwrap();
+    })
+    .await;
+    std::fs::remove_file(music.path().join("Album/first.flac")).unwrap();
+    f.ask_move("album", music.path(), &paths).await.unwrap();
+    f.files.inner.run_downloads().await.unwrap();
+    assert!(is_here(&f, first.id()).await && is_here(&f, second.id()).await);
+    assert_eq!(names(&music.path().join("Album")), ["first.flac", "second.flac"]);
+    f.close().await;
+}
+
 /// Cancelling a move that was stopped partway removes its copy and the
 /// folder it made, and leaves the folder that was there.
 #[tokio::test]
@@ -266,19 +332,11 @@ async fn cancelling_a_stopped_move_removes_its_copies_and_folders() {
 async fn a_cancelled_moves_step_ends_before_its_copy_goes(point: MovePoint) {
     let (f, file, music) = stored_track(&[62; CHUNK + 7]).await;
     f.ask_move("album", music.path(), &[(file.id(), "song.flac")]).await.unwrap();
-    let (reached, reaching) = tokio::sync::oneshot::channel();
-    let (resume, resumed) = tokio::sync::oneshot::channel();
-    *f.files.inner.move_gate.lock().unwrap() = Some((point, reached, resumed));
-    let run = f.files.inner.run_downloads();
-    tokio::pin!(run);
-    tokio::select! {
-        result = &mut run => panic!("the move never got there: {result:?}"),
-        reached = reaching => reached.unwrap(),
-    }
-    cancel(&f, "album").await;
-    assert_eq!(names(music.path()).len(), 1, "a write removed a copy that a step has open");
-    resume.send(()).unwrap();
-    run.await.unwrap();
+    at_point(&f, point, async {
+        cancel(&f, "album").await;
+        assert_eq!(names(music.path()).len(), 1, "a write removed a copy that a step has open");
+    })
+    .await;
     assert!(names(music.path()).is_empty());
     assert!(!is_here(&f, file.id()).await);
     f.close().await;
@@ -288,7 +346,7 @@ coven_foundation::test_cases! {
     tokio::test;
     a_cancelled_moves_step_ends_before_its_copy_goes;
     a_cancelled_moves_append_ends_before_its_copy_goes(MovePoint::Appended);
-    a_cancelled_moves_rename_ends_before_its_copy_goes(MovePoint::Renamed);
+    a_cancelled_moves_rename_ends_before_its_copy_goes(MovePoint::Recorded);
 }
 
 /// A move waits for a place before it reads anything or makes anything in the

@@ -44,6 +44,13 @@ impl FileDatabase {
             .await
     }
 
+    /// Resolves once no removal of copies is under way. A move asked for anew
+    /// plans its copies then, and so finds none of those that the move before
+    /// it made, nor a folder that is about to go.
+    pub async fn copies_removed(&self) {
+        self.database.facts.copy_removals().done().await;
+    }
+
     /// The copies that earlier runs of the move `download` recorded, by path,
     /// held for this run to go on with. None when no run recorded any.
     pub async fn made_copies(
@@ -109,18 +116,22 @@ impl FileDatabase {
         self.database.change_copies(move |db| folder_copies::made_folder(db, &folder)).await
     }
 
-    /// A copy is whole and synced at its path, renamed there from its
-    /// temporary name, with the size and modification time `observed` read,
-    /// over the bytes `hashes` names.
+    /// The copy for `path` is whole and synced under its temporary name, with
+    /// the size and modification time `observed` read, over the bytes `hashes`
+    /// names. Its move renames it to `path` next.
     pub async fn place_copy(
         &self,
+        path: PathBuf,
         observed: ObservedFile,
         hashes: FileHashes,
     ) -> Result<(), DbError> {
-        self.database.change_copies(move |db| folder_copies::place(db, &observed, &hashes)).await
+        self.database
+            .change_copies(move |db| folder_copies::place(db, &path, &observed, &hashes))
+            .await
     }
 
-    /// The placed copy at `path` is no longer there: its move writes it again.
+    /// The placed copy isn't at `path`: its move writes it again, from what its
+    /// temporary name still has.
     pub async fn write_copy_again(&self, path: PathBuf) -> Result<(), DbError> {
         self.database.change_copies(move |db| folder_copies::write_again(db, &path)).await
     }

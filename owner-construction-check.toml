@@ -629,6 +629,9 @@ closed_session_types = [
 # uploads and pins again, and each network or retry report, for an owner
 # waiting on its own timers (§6.7).
 "coven_foundation::counted::CountWatch" = "coven_foundation::counted::Count"
+# One removal of copies that a cancelled move left, which a new move of the
+# same files waits for (§17.3).
+"coven_foundation::counted::Working" = "coven_foundation::counted::UnderWay"
 # What the store's watch knows of the device's network, for each owner that
 # acts on it (§6.7, §17.9).
 "coven_foundation::network_watch::NetworkView" = "coven_foundation::network_watch::NetworkWatch"

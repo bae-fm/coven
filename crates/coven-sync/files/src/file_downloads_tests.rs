@@ -3,9 +3,11 @@
 
 use super::*;
 use crate::files::file_downloads::next_download;
-use crate::files::file_error::DownloadError;
+use crate::files::file_error::{DownloadError, FileFault};
 use crate::DownloadEnded;
-use coven_database::{DbError, Download, DownloadId, DownloadState, DownloadWork};
+use coven_database::{
+    DbError, Download, DownloadId, DownloadKind, DownloadState, DownloadWork, RetrySubject,
+};
 use coven_foundation::clock::{within, Clock, FixedClock};
 use coven_foundation::files::FileError;
 use coven_foundation::id_source::FileId;
@@ -33,6 +35,11 @@ async fn pinned(f: &Fixture, file: &FileRef) -> bool {
 async fn ask_group(f: &Fixture, name: &'static str, files: &[&FileRef]) {
     let work = DownloadWork::Pin(files.iter().map(|file| file.id()).collect());
     f.database.write(move |sql| sql.ask_download(name, &work)).await.unwrap();
+}
+
+/// Storage answers its next request with 503.
+fn server_error() -> Faults {
+    Faults { fail_next: 1, failure: StorageFailure::Network, response: Some(503), ..Faults::none() }
 }
 
 /// Wait until the download worker has nothing to run now.
@@ -213,14 +220,7 @@ async fn a_server_error_waits_and_lets_the_next_download_go_on() {
     let first = f.uploaded("first", vec![5; CHUNK]).await;
     let second = f.uploaded("second", vec![6; CHUNK]).await;
     f.files.stop_background_for_counts().await;
-    f.storage
-        .set_faults(Faults {
-            fail_next: 1,
-            failure: StorageFailure::Network,
-            response: Some(503),
-            ..Faults::none()
-        })
-        .await;
+    f.storage.set_faults(server_error()).await;
     ask_group(&f, "first", &[&first]).await;
     ask_group(&f, "second", &[&second]).await;
     f.files.inner.run_downloads().await.unwrap();
@@ -230,6 +230,125 @@ async fn a_server_error_waits_and_lets_the_next_download_go_on() {
     clock.advance(download.retry.unwrap().not_before.duration_since(clock.now()).unwrap());
     f.files.inner.run_downloads().await.unwrap();
     assert!(pinned(&f, &first).await);
+    f.close().await;
+}
+
+/// The app asks again for a download whose second try runs: the run goes on,
+/// with its bytes, and the download stays the one it was. A record of a move
+/// that runs again keeps its copies, which a new move would lose.
+async fn a_running_second_try_is_left_alone(kind: DownloadKind) {
+    let f = Fixture::new(Provenance::UserProvided).await;
+    let file = stored(&f, "song", &two_requests()).await;
+    f.files.stop_background_for_counts().await;
+    let folder = tempfile::tempdir().unwrap();
+    let paths = [(file.id(), "track"), (file.id(), "another")];
+    let ask = async |asked_again: bool| match kind {
+        DownloadKind::Pin => ask_group(&f, "album", &[&file]).await,
+        DownloadKind::Move => {
+            f.ask_move("album", folder.path(), &paths[usize::from(asked_again)..][..1])
+                .await
+                .unwrap();
+        }
+    };
+    ask(false).await;
+    f.storage.set_faults(server_error()).await;
+    f.files.inner.run_downloads().await.unwrap();
+    let (first, _) = f.download("album").await.unwrap();
+    assert_eq!(first.state, DownloadState::Retrying);
+    f.files.inner.waits.end_wait(RetrySubject::Download(first.id)).await.unwrap();
+    let meanwhile = async {
+        ask(true).await;
+        let (running, _) = f.download("album").await.unwrap();
+        assert_eq!((running.id, &running.work), (first.id, &first.work));
+        assert_eq!(f.download_phases().await, [("downloading".to_owned(), None)]);
+        f.set_downloads_paused(true).await;
+    };
+    f.stopped_at(&file, REQUEST as u64 + 1, meanwhile).await;
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_running_second_try_is_left_alone;
+    a_running_second_try_of_a_pin_is_left_alone(DownloadKind::Pin);
+    a_running_second_try_of_a_move_is_left_alone(DownloadKind::Move);
+}
+
+/// A download's wait ends while the app's pause holds it: the worker has seen
+/// it, and waits for the app and not for the wait again.
+#[tokio::test]
+async fn an_ended_wait_of_a_paused_download_wakes_no_worker() {
+    let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(100)));
+    let f = Fixture::with_clock(Provenance::AppProvided, clock.clone()).await;
+    let file = f.uploaded("song", vec![5; CHUNK]).await;
+    f.files.stop_background_for_counts().await;
+    f.storage.set_faults(server_error()).await;
+    ask_group(&f, "album", &[&file]).await;
+    f.files.inner.run_downloads().await.unwrap();
+    f.set_downloads_paused(true).await;
+    let (download, _) = f.download("album").await.unwrap();
+    clock.advance(download.retry.unwrap().not_before.duration_since(clock.now()).unwrap());
+    f.files.inner.run_downloads().await.unwrap();
+    assert!(f.files.inner.next_download_retry().is_none());
+    f.set_downloads_paused(false).await;
+    f.files.inner.run_downloads().await.unwrap();
+    assert!(pinned(&f, &file).await);
+    f.close().await;
+}
+
+/// A download whose wait is over stays behind one that got no answer: only the
+/// first one's wait wakes the worker.
+#[tokio::test]
+async fn an_ended_wait_behind_an_unanswered_download_wakes_no_worker() {
+    let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(100)));
+    let f = Fixture::with_clock(Provenance::AppProvided, clock.clone()).await;
+    let first = f.uploaded("first", vec![5; CHUNK]).await;
+    let second = f.uploaded("second", vec![6; CHUNK]).await;
+    f.files.stop_background_for_counts().await;
+    ask_group(&f, "first", &[&first]).await;
+    ask_group(&f, "second", &[&second]).await;
+    // Each fails with an answer, and then the first gets none.
+    f.storage.set_faults(Faults { fail_next: 2, ..server_error() }).await;
+    f.files.inner.run_downloads().await.unwrap();
+    let wait = f.download("second").await.unwrap().0.retry.unwrap();
+    f.storage.set_online(false);
+    let id = f.download("first").await.unwrap().0.id;
+    f.files.inner.waits.end_wait(RetrySubject::Download(id)).await.unwrap();
+    f.files.inner.run_downloads().await.unwrap();
+    clock.advance(wait.not_before.duration_since(clock.now()).unwrap());
+    f.files.inner.run_downloads().await.unwrap();
+    let wake = f.files.inner.next_download_retry().unwrap();
+    assert!(
+        futures_util::FutureExt::now_or_never(wake).is_none(),
+        "the first download still waits"
+    );
+    f.close().await;
+}
+
+/// A provider's cooldown is shorter than one download's own wait: the worker
+/// wakes as the cooldown ends, for the others.
+#[tokio::test]
+async fn the_end_of_a_cooldown_wakes_the_worker_before_a_longer_wait() {
+    let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(100)));
+    let f = Fixture::with_clock(Provenance::AppProvided, clock.clone()).await;
+    let missing = f.uploaded("first", vec![5; CHUNK]).await;
+    let second = f.uploaded("second", vec![6; CHUNK]).await;
+    f.files.stop_background_for_counts().await;
+    let problem = StorageFailure::Original(coven_foundation::files::OriginalProblem::Missing);
+    let read_failures = [(f.path(&missing), problem)].into();
+    f.storage.set_faults(Faults { read_failures, ..Faults::none() }).await;
+    ask_group(&f, "first", &[&missing]).await;
+    f.files.inner.run_downloads().await.unwrap();
+    let cooldown = Duration::from_secs(5);
+    coven_storage::Cooldown::record(f.files.inner.waits.as_ref(), cooldown).await.unwrap();
+    ask_group(&f, "second", &[&second]).await;
+    f.files.inner.run_downloads().await.unwrap();
+    assert!(!pinned(&f, &second).await);
+    let wake = f.files.inner.next_download_retry().unwrap();
+    clock.advance(cooldown);
+    within(wake).await.unwrap();
+    f.files.inner.run_downloads().await.unwrap();
+    assert!(pinned(&f, &second).await);
     f.close().await;
 }
 
@@ -290,21 +409,37 @@ async fn an_unreadable_original_waits_and_lets_the_next_download_go_on() {
     f.close().await;
 }
 
-/// The disk has no room for a download's bytes: that waits for the app's
-/// retry, and no schedule tries it again.
+/// The disk has no room for a download's bytes: the download fails, its end is
+/// told, and no schedule tries it again until the app does.
 #[tokio::test]
 async fn a_full_disk_fails_a_download() {
     let f = Fixture::new(Provenance::AppProvided).await;
+    let file = f.uploaded("song", vec![5; CHUNK]).await;
+    f.files.stop_background_for_counts().await;
+    ask_group(&f, "album", &[&file]).await;
+    let mut ends = f.files.subscribe_download_ends().unwrap();
+    let (download, _) = f.download("album").await.unwrap();
     let full = DownloadError::from(FileError::Io {
         operation: "write cache",
         path: "cache".into(),
         source: Box::new(std::io::Error::from(std::io::ErrorKind::StorageFull)),
     });
-    let reason = f.files.inner.download_reason(&full);
-    assert_eq!(reason, PendingReason::Failed(LocalFailure::DiskFull));
-    let id = a_download(1, false).id;
-    let record = PendingRecord::new(PendingSubject::Download { id }, reason);
-    assert_eq!(record.retry(), Retry::AppAction);
+    let reports = f.files.inner.waits.network_reported();
+    let fault = FileFault::of(Some(file.id()), full);
+    f.files.inner.download_failed(&download, fault, reports).await.unwrap();
+    let end = within(ends.next()).await.unwrap().unwrap();
+    let DownloadEnded::Failed(record) = end.end else { panic!("the download failed") };
+    assert_eq!(record.reason, PendingReason::Failed(LocalFailure::DiskFull));
+    let (failed, kept) = f.download("album").await.unwrap();
+    assert_eq!((failed.state, failed.retry, kept), (DownloadState::Failed, None, Some(record)));
+    assert!(f.files.inner.next_download_retry().is_none());
+    let before = f.storage.request_count();
+    f.files.inner.run_downloads().await.unwrap();
+    assert_eq!(f.storage.request_count(), before);
+    let files = f.files.clone();
+    assert!(f.database.write(move |sql| files.retry_download(&sql, "album")).await.unwrap());
+    f.files.inner.run_downloads().await.unwrap();
+    assert!(pinned(&f, &file).await);
     f.close().await;
 }
 
@@ -525,7 +660,7 @@ fn io_differential_download_next() {
             .collect();
         let next = next_download(
             downloads,
-            |kind| kind == coven_database::DownloadKind::Move,
+            |kind| kind == DownloadKind::Move,
             |download| queue[usize::try_from(download.id.0).unwrap()].2,
         );
         actual.push(serde_json::json!(next.map(|download| download.id.0)));

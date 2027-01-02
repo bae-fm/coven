@@ -728,11 +728,11 @@ view or trigger that does, fails with `InternalTable`, as for every table of
 coven's. A read-only handle transfers nothing, so it shows every file waiting
 and none downloading.
 
-The downloads that the app asked for last, and `coven_downloads` lists them
-(§17.8): each by the name that the app gave it, with its kind, its place in the
-queue and what its last try left. It is a table, as `coven_upload_queue` is, so
-that a local trigger can keep a count of them or an order beside the app's own
-rows. `coven_download_phases` shows what each is doing, as
+Coven keeps the downloads that the app asked for across restarts, and the table
+`coven_downloads` lists them (§17.8): each by the name that the app gave it,
+with its kind, its place in the queue and what its last try left. It is a table,
+as `coven_upload_queue` is, so that a local trigger can keep a count of them or
+an order beside the app's own rows. `coven_download_phases` shows what each is doing, as
 `coven_upload_phases` does for an upload (§17.9): coven's own code computes it
 in the read, from the download's row, from whether this process runs it and
 from what holds every transfer. Ben's Storage screen sorts his albums by their
@@ -10239,12 +10239,13 @@ file's path under that folder
 downloads the files there, and then switches them all in one write of its own.
 Ben makes an album local again on his laptop, into `Music/Album Title/`. Coven
 downloads each track, checking its content hash as every download does
-(§17.7), writes it under a temporary name in its final folder, and renames it
-there once it is whole and synced. The album's folder and the drive's cache
-are flushed once for all the tracks (Appendix C.3). Then one write switches
-every track to his laptop only, and this device records each copy as the
-track's original, in `_coven_user_files`, with the hashes of the bytes it wrote
-there, so a later move to the cloud checks the copy as it checks any original.
+(§17.7), writes it under a temporary name in its final folder, and, once it is
+whole and synced, records it as placed and renames it to its path. The album's
+folder and the drive's cache are flushed once for all the tracks (Appendix C.3).
+Then one write switches every track to his laptop only, and this device records
+each copy as the track's original, in `_coven_user_files`, with the hashes of
+the bytes it wrote there, so a later move to the cloud checks the copy as it
+checks any original.
 Ana's phone receives the switch like any other write, and sees the album on
 Ben's laptop.
 
@@ -10263,7 +10264,7 @@ Ben's laptop.
   doing, and the download watch how many of a track's bytes are down
   ([api.md E8](api.md#e8-files-and-the-cache)). Ben's app can also join each
   track to `coven_downloading` and `coven_device_only_placed` in a live query.
-  As coven records track 1 at its final path, the query shows it as placed. As
+  As coven records track 1 as placed, the query shows it so. As
   coven downloads track 2, the query shows track 2 downloading and later tracks
   waiting.
 
@@ -10343,10 +10344,22 @@ Ben's laptop.
   renamed into `Music/Album Title/`. A step that makes a folder, creates a
   copy's file, writes a run of its bytes or renames it finishes with its record,
   and no removal takes a copy while a step may still have it open, which Windows
-  would refuse. So the rename finishes, the copy is recorded at its path, and
-  the write after it removes the copy. Closing the store waits for such a step
-  too. Without this, the copy would stay there with no record naming it
+  would refuse. So the rename finishes, and the write after it removes the copy
+  from its path. Closing the store waits for such a step too. Without this, the
+  copy would stay there with no record naming it
   ([`asked_stays`](proofs/storage/CovenStorage/DeviceOnly.lean)).
+- **A copy is recorded as placed before its rename.** The record has the size
+  and the modification time that the copy has under its temporary name, and the
+  rename keeps both. Ben's laptop loses power between the two. The copy is whole
+  under its temporary name, and the move's next run checks it and renames it.
+  If Ben cancels instead, the removal looks under both names, and finds it.
+  Recorded after the rename, the copy would be a file at a path where coven
+  knows of none, and the cancelled move would leave it there.
+- **A new move waits for the old one's removal.** Ben asks for the album again
+  with one more track, while his slow drive still deletes the copies of the
+  first move. The new move plans its paths once they and their folder are gone.
+  Without this, it would find a copy in its way, or count on a folder that is
+  about to go.
 - **What the person changed stays.** Ben edits the tags of a placed copy before
   the move has switched. The copy is no longer as coven left it, so the move
   fails (`Taken`), and no removal takes his file.
@@ -10814,7 +10827,8 @@ retries it (§17.9).
 | authenticated bytes disagree with the record's content hash | `Refused(ContentHash)` | fails |
 | a move can't write a copy at the path the app named (§17.3) | `Copy { path, problem }` | fails |
 | this member may not switch the file to this device (§17.3) | `Rejected(NotAllowed)` | fails |
-| the disk fails: it is full, refuses coven or fails in another way | `Failed(DiskFull)`, `Failed(DiskDenied)`, `Failed(DiskOther)` | fails; trying again makes no room |
+| the disk is full, or refuses coven a folder or a file | `Failed(DiskFull)`, `Failed(DiskDenied)` | fails; trying again makes no room and opens no folder |
+| the disk fails in another way | `Failed(DiskOther)`, or the `Storage` category `File` | tries again by itself |
 | the database fails | `Failed(DiskFull)` when SQLite found the disk full, else `Failed(Database)` | fails on a full disk, else tries again by itself |
 
 A read meets the same conditions, and returns each as its own error
@@ -10857,7 +10871,7 @@ the cloud is still cached, up to 20 GB, and nothing pinned goes. Were pinned
 bytes counted, the pins alone would fill the budget and every played track
 would be evicted at once.
 
-**A download is asked for by name.** The app asks for a pin in a step of a write
+**The app asks for a download by name.** The app asks for a pin in a step of a write
 (§4): it gives the download a name of its own and lists the files, which coven
 then keeps whole together (`pin`, [api.md E8](api.md#e8-files-and-the-cache)).
 Ben's music app asks for the album "Album Title" under the album's id, and in
@@ -10997,7 +11011,7 @@ that is in the queue by what is there:
 Without the place, asking again would send the album behind everything asked
 since.
 
-**An end is told once.** The app hears each download that finished or failed as
+**Coven tells the app of each end once.** The app hears each download that finished or failed as
 it does, with its name, its files and its failure
 (`subscribe_download_ends`, [api.md E8](api.md#e8-files-and-the-cache)). Ben's
 app logs that an album was pinned. Nothing of this is stored, and one that the app
@@ -11036,7 +11050,7 @@ them, and makes it in a write of its own that ends its request too.
   copy, the pin downloads from storage instead.
 - **A user's file** is downloaded from storage, as any pin is. Its original is
   never read for the cache (§17.1).
-- **It waits for what the app's pins wait for,** except the app's pause. If no
+- **Such a pin waits for what the app's pins wait for,** except the app's pause. If no
   storage is set up, coven records `NoStorage` for the pin. A pin made from
   coven's own copy asks storage for nothing, so it never waits.
 - **Its failures retry by themselves.** The app asked for no download that it
@@ -11496,8 +11510,8 @@ retry must not let overwrite a competing floor, is never uploaded in parts.
   over so far, whatever order its parts go in, and a resumed or restarted
   session starts from what the provider says it holds. On CloudKit the
   bytes are the fraction of each asset its client reports sent (§6.7). As an
-  attempt ends, the watch says how: stored, failed, held by the pause or a
-  metered network, or dropped. The watch is memory only, like
+  attempt ends, the watch says how: stored, failed, or held, when something
+  stopped it before its end. The watch is memory only, like
   `coven_sending`, whose files are the ones it names.
 - Pausing an upload is persisted too.
 - After a crash, a session the provider still has continues from its confirmed
@@ -13532,7 +13546,9 @@ The app reads the list with `pending()`, or as a live query over the
   unavailable files and failed cleanup. A failed snapshot read never justifies
   loading an older state (§16.2).
 - **A reset clears records.** Applying a new reset clears pending records along
-  with its reload. A failed reload clears nothing.
+  with its reload, except those about an account's shared access and about the
+  app's downloads. The downloads stay in the queue (§17.8), and a failed one's
+  state names its record. A failed reload clears nothing.
   Journals and source evidence remain, and work still unresolved still reports its
   cause.
 
@@ -13639,7 +13655,7 @@ The state is one of, in the order an app lists them:
 - **Failed:** a failure only a person clears that has no state of its own, one
   that never clears, a bug, or a bound file that can't be uploaded or read,
   naming it. A bug that ends the sync loop, the attempt to
-  connect, the upload worker or the account follower is one: sync stops, and
+  connect, the upload worker, the download worker or the account follower is one: sync stops, and
   the state stays failed until the store reopens, its queued files waiting with
   sync not running
   ([api.md E15](api.md#e15-background-work-panics-and-shutdown)).
@@ -19275,7 +19291,7 @@ Write-ups explain each model and state its assumptions:
 | A state shows exactly when a fact names it and none names one above it; synced shows exactly on a connected device whose last pass ended synced, with nothing moving, every bound upload stored, no write queued and no record naming a state; each wait holds for the fact that names it; every state and every wait is reached by some run of the facts' events | `state_iff`, `candidate_iff`, `synced_iff`, `pass_wait_holds`, `wait_facts`, `every_state`, `every_wait` | `proofs/io/CovenIO/SyncReach.lean` | §19.1 |
 | From a store history: a device with its keys that can open every slot can read to the head and show synced; one without an audience's key at that audience's slot never ends synced from there and shows waiting to sync on the slot; one at a kept slot it can't open shows failed or update needed; one whose reader applied its member's removal or its own shows removed, naming which, and a replacement of its member's keys, or a registration in its place, device needs reset, naming which; a pass that finds another installation using its id shows device needs reset naming that | `synced_reached`, `key_wait_reached`, `unopened_reached`, `removal_reached`, `replacement_reached`, `device_removal_reached`, `device_replacement_reached`, `copy_stop_standing` | `proofs/io/CovenIO/StoreReach.lean` | §5.4, §14.1, §19.1 |
 | From a file history: staging a file queues its upload, and a queued bound upload holds synced off; on an otherwise settled device it shows syncing, uploading a bound file, for its turn; once storage confirmed the last queued upload the queue is empty and the device shows synced; a confirmed absence at a record's path is a lost file, whose record keeps the state at failed or what outranks it | `staged_queued`, `queue_holds_synced`, `queued_syncs`, `completed_empties`, `completed_synced`, `lost_file_fails` | `proofs/io/CovenIO/FileReach.lean` | §17.9, §19.1 |
-| A pending record changes only when an attempt records another condition: time passing changes none, an attempt that meets the same condition again changes none, opening keeps every condition and drops only the cause, and a record is gone only when its work settles or the progress it names (a slot, a snapshot's coverage, a move's cancellation, an operation advancing, a raise's capture) or a reset ends it | `time_keeps`, `repeat_keeps`, `reopen_keeps_condition`, `ended_only_by_its_end`, `condition_changes_only_by_save` | `proofs/io/CovenIO/PendingRecords.lean` | §19.1 |
+| A pending record changes only when an attempt records another condition: time passing changes none, an attempt that meets the same condition again changes none, opening keeps every condition and drops only the cause, and a record is gone only when its work settles or the progress it names (a slot, a snapshot's coverage, a move's cancellation, an operation advancing, a raise's capture) or a reset ends it, and a reset changes no download's record | `time_keeps`, `repeat_keeps`, `reopen_keeps_condition`, `ended_only_by_its_end`, `reset_keeps_downloads`, `condition_changes_only_by_save` | `proofs/io/CovenIO/PendingRecords.lean` | §19.1 |
 | *Body.* A refusal judges the stored bytes when it stands only on two reads that agree, so an object whose stored bytes pass is never refused, and a kept copy that is the stored bytes applies; refusing on one read, one fault on the way refuses an honest object for good, while with the second read the next pass applies it | `refusal_judges_stored`, `honest_never_refused`, `stored_copy_applies`, `one_read_refuses_honest`, `fault_recovers` | `proofs/io/CovenIO/Reread.lean` | §19.1 |
 | *Body.* A file's cached copy is kept only once it checked, and only the stored bytes pass an authenticated check, so the stored bytes pass: a file whose cached copy fails its check is never refused, and a copy that passes applies with no read of storage; refused on the copy, a file whose stored bytes pass is refused | `cached_stored_passes`, `damaged_copy_never_refused`, `passing_copy_applies`, `copy_once_refuses_honest` | `proofs/io/CovenIO/Reread.lean` | §17.8, §19.1 |
 | A snapshot, read once and kept nowhere whole, is judged at once when its digest is the announced one, and otherwise refused as not the announced snapshot only when a second read's digest is the first's: a refusal is then a verdict on what storage holds, and an honestly stored snapshot that passes is never refused; refused as soon as its digest differs, one fault makes it not the announced one | `announced_refusal_judges_stored`, `honest_announced_never_refused`, `digest_once_refuses_honest`, `announced_fault_recovers` | `proofs/io/CovenIO/Reread.lean` | §19.1 |
@@ -19441,7 +19457,7 @@ the constraint or foreign key (§9, §15.1, §15.2, Appendix A).
 | `MemberKeysReplaced` | this device holds member keys that were replaced, or an old restore code, or a pairing's handover holding a replaced pair, is used; the computer that keeps the store tells a device the same, naming no device that wrote the replacement | §12.3, §13.1, §13.2, §14.1 |
 | `SyncError::Removed(Removal)` | this device or its member was removed, or a joined store read to the end of the sequence with its pair bound nowhere in its history (`NeverAdmitted`: the admission that published it was refused); the store stops for good | §13.2, §14.1, §19.1 |
 | `SyncError::StoreOwner` | a removal targets the member whose account holds the store, or an access change moves that member to another account, as a restore under another account would; storage setup reports it as `StorageSetupError::StoreOwner` | §10.1, §13.1, §14.2, §20.9 |
-| `SyncError::WorkerFailed` | the sync loop, a connection attempt, the upload worker or the account follower ended on a panic, the sync loop ended on a bug in its own work, or the upload run serving a retry failed on a bug, which the bug sink heard; the retries and calls that waited on that work fail with it | api.md E15 |
+| `SyncError::WorkerFailed` | the sync loop, a connection attempt, the upload worker, the download worker or the account follower ended on a panic, the sync loop ended on a bug in its own work, or the upload run serving a retry failed on a bug, which the bug sink heard; the retries and calls that waited on that work fail with it | api.md E15 |
 | `SyncError::Rejected(OperationRejection)` | an admin change the applied state refuses, such as the removal of the device that keeps the store (`KeepsStore`, §10.1), as a write asks for it or after the operation loses a race; an operation the app's write journaled ends rejected in `coven_operations` instead | §11.1, §11.4 |
 | `AccessRemains` | a grant coven leaves in place: through a parent folder, a public link or a group, to an unidentified grantee, or the owner's own | §14.2 |
 | `DeviceReset` | the notice, stored in `_coven_device_reset`, that a reset replaced this installation with a fresh device id | §17.8, §19.3 |

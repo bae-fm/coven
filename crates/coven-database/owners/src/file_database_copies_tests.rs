@@ -5,7 +5,7 @@ use crate::test_support::moves::{ask_move, copy, place};
 use crate::test_support::sync_facts::Record;
 use crate::test_support::TestStore;
 use coven_database_base::Provenance;
-use coven_database_domains::{DownloadFailure, DownloadState};
+use coven_database_domains::{DownloadFailure, DownloadLeft};
 
 /// Two of the person's files, stored in the cloud.
 async fn tracks(db: &StoreDatabase) -> [FileId; 2] {
@@ -134,15 +134,32 @@ async fn a_failed_move_leaves_a_copy_the_person_changed() {
     std::fs::write(&copies[1].path, b"the person's edit").unwrap();
     drop(writing);
     let failure = DownloadFailure {
-        state: DownloadState::Failed,
+        left: DownloadLeft::Failed,
         file: None,
         record: Record::Download(download),
-        retry: None,
     };
     assert!(m.owner().fail_download(download, failure).await.unwrap());
     assert!(!copies[0].path.exists());
     assert_eq!(std::fs::read(&copies[1].path).unwrap(), b"the person's edit");
     assert_eq!(count(&m.db, "_coven_copies"), 0);
+    m.db.close().await.unwrap();
+}
+
+/// A reset keeps the record of a download that failed, which its state names
+/// (§19.4).
+#[tokio::test]
+async fn a_reset_keeps_a_failed_downloads_record() {
+    let m = Moving::new().await;
+    let download = m.ask("album").await;
+    let record = Record::Download(download);
+    let failure =
+        DownloadFailure { left: DownloadLeft::Failed, file: None, record: record.clone() };
+    assert!(m.owner().fail_download(download, failure).await.unwrap());
+    m.db.inspect_writer(|writer, _| {
+        writer.transaction(coven_database_base::pending::reset).unwrap();
+    });
+    let (queue, _) = m.owner().download_queue::<Record>(Record::Download).await.unwrap();
+    assert_eq!(queue.into_iter().map(|(_, record)| record).collect::<Vec<_>>(), [Some(record)]);
     m.db.close().await.unwrap();
 }
 
@@ -194,6 +211,46 @@ async fn a_cancelled_moves_copies_go_once_its_run_ends() {
     m.owner().leave_move().await.unwrap();
     assert!(!m.album().exists());
     assert_eq!(count(&m.db, "_coven_copies"), 0);
+    m.db.close().await.unwrap();
+}
+
+/// A move that plans its copies waits until the removal of an ended one's has
+/// taken them and their folder, though the disk stalls.
+#[tokio::test]
+async fn a_removal_of_copies_is_waited_for() {
+    let m = Moving::new().await;
+    let download = m.ask("album").await;
+    let writing = m.owner().record_copies(download, m.copies()).await.unwrap();
+    std::fs::create_dir(m.album()).unwrap();
+    m.owner().made_folder(m.album()).await.unwrap();
+    drop(writing);
+    let (stalled, stalls) = tokio::sync::oneshot::channel();
+    let (resume, resumed) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(Some((stalled, resumed)));
+    m.db.test_gate_file_removal(move || {
+        let stall = gate.lock().unwrap().take();
+        if let Some((stalled, resumed)) = stall {
+            stalled.send(()).unwrap();
+            resumed.recv().unwrap();
+        }
+    })
+    .await;
+    let owner = m.owner();
+    let removed = async {
+        stalls.await.unwrap();
+        let mut removed = std::pin::pin!(owner.copies_removed());
+        tokio::select! {
+            biased;
+            () = &mut removed => panic!("the removal is under way"),
+            () = std::future::ready(()) => {}
+        }
+        assert!(m.album().exists());
+        resume.send(()).unwrap();
+        removed.await;
+        assert!(!m.album().exists());
+        assert_eq!(count(&m.db, "_coven_copies"), 0);
+    };
+    tokio::join!(m.cancel("album"), removed);
     m.db.close().await.unwrap();
 }
 

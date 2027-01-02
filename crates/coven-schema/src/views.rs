@@ -12,6 +12,33 @@
 //! statement reached through a view, so a view never only counts a table's
 //! rows.
 
+/// The subquery that reads once, for a view of transfers, what holds each of
+/// them, as its phase function takes it: the sync this device runs, the app's
+/// pause in the table `$pause`, the network, and the write pause of a
+/// self-replacement. `OFFSET 0` keeps SQLite from merging it into the SELECT
+/// around it.
+macro_rules! transfer_holds {
+    ($pause:literal) => {
+        concat!(
+            "(SELECT r.syncing AS syncing,r.cooling_until AS cooling_until,
+                    s.last_pass AS last_pass,z.paused IS NOT NULL AS paused,
+                    n.unmetered_only AS unmetered_only,n.metered AS metered,
+                    w.paused IS NOT NULL AS keys_changing,n.usable AS usable,
+                    h.on_network AS on_network,
+                    s.provider IS 'OwnComputer' AS own_computer
+                FROM coven_sync_status AS s
+                JOIN coven_retry_effect AS r
+                JOIN coven_network AS n
+                JOIN _coven_network AS h
+                LEFT JOIN ",
+            $pause,
+            " AS z
+                LEFT JOIN _coven_write_pause AS w ON w.paused=1
+                LIMIT 1 OFFSET 0)"
+        )
+    };
+}
+
 /// What app SQL may read of coven's: these views, the views of the sync this
 /// process runs (`sync_status.rs`, `retry_effect.rs`), the files table, the
 /// tables coven keeps for the app's triggers to follow
@@ -154,7 +181,7 @@ pub(crate) const SCHEMA: &str = concat!(
     // What each file in this device's upload queue is doing, as `uploads()`
     // gives each one's phase (§17.9): `_coven_upload_phase` computes it from
     // the facts it reads (`sync_facts.rs`), in sync's own Rust code, as
-    // `_coven_sync_state` computes the state. The inner subquery reads once
+    // `_coven_sync_state` computes the state. `transfer_holds` reads once
     // what holds every transfer and what holds trailing uploads; each upload
     // adds whether this process sends it, read through `coven_sending` so a
     // live query of this view runs again as a send starts or ends, whether
@@ -178,19 +205,9 @@ pub(crate) const SCHEMA: &str = concat!(
                     u.id IN (SELECT c.position FROM coven_sending AS c),u.stored,
                     u.holds IS NOT NULL,t.not_before,o.id,o.value,m.id,m.value,
                     u.original) AS phase
-            FROM (SELECT r.syncing AS syncing,r.cooling_until AS cooling_until,
-                    s.last_pass AS last_pass,z.paused IS NOT NULL AS paused,
-                    n.unmetered_only AS unmetered_only,n.metered AS metered,
-                    w.paused IS NOT NULL AS keys_changing,n.usable AS usable,
-                    h.on_network AS on_network,
-                    s.provider IS 'OwnComputer' AS own_computer
-                FROM coven_sync_status AS s
-                JOIN coven_retry_effect AS r
-                JOIN coven_network AS n
-                JOIN _coven_network AS h
-                LEFT JOIN _coven_upload_pause AS z
-                LEFT JOIN _coven_write_pause AS w ON w.paused=1
-                LIMIT 1 OFFSET 0) AS x
+            FROM ",
+    transfer_holds!("_coven_upload_pause"),
+    " AS x
             CROSS JOIN _coven_upload_files AS l
             JOIN _coven_file_uploads AS u ON u.id=l.upload
             LEFT JOIN _coven_retries AS t ON t.upload=u.id
@@ -201,8 +218,8 @@ pub(crate) const SCHEMA: &str = concat!(
     // What each download the app asked for is doing (§17.8):
     // `_coven_download_phase` computes it from the facts it reads, as
     // `_coven_upload_phase` computes an upload's, and takes what holds every
-    // transfer from the same subquery's facts. Each download adds whether
-    // this process runs it, its kind and state, its retry wait and its
+    // transfer from the same subquery (`transfer_holds`). Each download adds
+    // whether this process runs it, its kind and state, its retry wait and its
     // record. `at` is when the wait ends, as in
     // `coven_upload_phases`; `file` is the file its last try failed on, and
     // `files` and `size` count its files and their bytes, whatever became of
@@ -218,19 +235,9 @@ pub(crate) const SCHEMA: &str = concat!(
             (SELECT count(f.file) FROM _coven_download_files AS f WHERE f.download=d.id),
             (SELECT coalesce(sum(f.size),0) FROM _coven_download_files AS f
                 WHERE f.download=d.id)
-        FROM (SELECT r.syncing AS syncing,r.cooling_until AS cooling_until,
-                s.last_pass AS last_pass,z.paused IS NOT NULL AS paused,
-                n.unmetered_only AS unmetered_only,n.metered AS metered,
-                w.paused IS NOT NULL AS keys_changing,n.usable AS usable,
-                h.on_network AS on_network,
-                s.provider IS 'OwnComputer' AS own_computer
-            FROM coven_sync_status AS s
-            JOIN coven_retry_effect AS r
-            JOIN coven_network AS n
-            JOIN _coven_network AS h
-            LEFT JOIN _coven_download_pause AS z
-            LEFT JOIN _coven_write_pause AS w ON w.paused=1
-            LIMIT 1 OFFSET 0) AS x
+        FROM ",
+    transfer_holds!("_coven_download_pause"),
+    " AS x
         CROSS JOIN coven_downloads AS d
         LEFT JOIN _coven_retries AS t ON t.download=d.id
         LEFT JOIN _coven_pending AS e ON e.download=d.id

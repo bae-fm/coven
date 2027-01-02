@@ -366,10 +366,12 @@ fn stored_slot_key<P: PendingValue>(record: &P) -> Option<Vec<u8>> {
     Some(slot_key(record.slot()?, record.ends_when_covered()))
 }
 
-/// An applied reset clears data-related observations permanently (§19.4).
+/// An applied reset clears data-related observations permanently (§19.4). The
+/// record of an account's sharing change stays, and so does a download's: the
+/// download stays too, and its state names what the record says.
 pub fn reset(db: &StoreSql) -> Result<(), DbError> {
     pending_change(db, || {
-        db.execute("DELETE FROM _coven_pending AS p WHERE NOT EXISTS(SELECT 1 FROM _coven_provider_access a WHERE a.operation=p.operation)",[])?;
+        db.execute("DELETE FROM _coven_pending AS p WHERE download IS NULL AND NOT EXISTS(SELECT 1 FROM _coven_provider_access a WHERE a.operation=p.operation)",[])?;
         Ok(())
     })
 }
@@ -495,7 +497,7 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
         ) => Some("once per open: every record's cause names an error an earlier run met"),
         (
             "pending.rs",
-            "DELETE FROM _coven_pending AS p WHERE NOT EXISTS(SELECT 1 FROM _coven_provider_access a WHERE a.operation=p.operation)",
+            "DELETE FROM _coven_pending AS p WHERE download IS NULL AND NOT EXISTS(SELECT 1 FROM _coven_provider_access a WHERE a.operation=p.operation)",
             "p",
         ) => Some("reset visits every condition; provider-obligation lookups remain indexed"),
         ("pending.rs", template, "_coven_data_reloads" | "r") if template.contains("r.waiting") => {

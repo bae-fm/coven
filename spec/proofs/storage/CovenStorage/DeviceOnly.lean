@@ -79,7 +79,10 @@ folders it plans to make and which copy lies in which, before any of them
 exists, for a move the app asks for, and its run holds the copies; `hold` is a
 later run of a move taking hold of its copies; `mkdir` is the move's mkdir
 finding nothing at a recorded folder's path, making the folder and marking it
-made; `place` renames a copy, whole and synced, to its path; `switch` is the
+made; `place` records a copy, whole and synced, as placed and renames it to its
+path, and a crash between the two leaves what this step and the person taking
+the file away would, since its bytes are still under its temporary name;
+`switch` is the
 one write keeping every copy of a move; `release` is a run ending, however it
 did, and `crash` the process ending, which ends them all; `endMove` is the
 write that fails or cancels a move, or makes it a pin; `lose` is another

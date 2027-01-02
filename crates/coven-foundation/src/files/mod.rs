@@ -71,6 +71,7 @@ pub use flush_batch::FlushHook;
 pub use flush_batch::{FlushBatch, Flushed};
 pub use folder_copy::{
     CopyFolder, CopyPathError, CopyPlan, CopyWriter, MadeFolder, PlacedFile, RecordedCopy,
+    WrittenCopy,
 };
 pub use kept_storage::{
     KeptEntry, KeptFile, KeptFiles, KeptStorage, KeptStorageError, KeptStorageSize, Publication,

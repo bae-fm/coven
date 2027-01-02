@@ -522,7 +522,8 @@ behind it if one was met in this run, and what ends it besides the work
 settling: a slot's progress, a snapshot's coverage of a waiting write, a move's
 cancellation, an operation advancing or finishing, a raise capturing an own
 write. A reset ends all but the records of an operation that still has
-provider access to settle.
+provider access to settle and those of the app's downloads
+(`reset_keeps_downloads`).
 
 - `time_keeps`, `repeat_keeps`: time passing changes no record, and neither
   does an attempt that meets the same condition again.

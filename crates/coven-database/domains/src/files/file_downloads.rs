@@ -135,6 +135,17 @@ pub fn asked(db: &StoreSql, id: DownloadId) -> Result<bool, DbError> {
     })?)
 }
 
+/// Whether `download` waits for its turn or runs, and so needs nothing from
+/// an app that asks for it again. A run keeps the state that the last try left.
+fn on_its_way(db: &StoreSql, download: &Download) -> Result<bool, DbError> {
+    Ok(download.state == DownloadState::Queued
+        || db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM _coven_running_download WHERE download=?1)",
+            [download.id],
+            |r| r.get(0),
+        )?)
+}
+
 type Row = (DownloadId, String, DownloadKind, DownloadState, Option<Vec<u8>>);
 
 fn read_row(r: &sqlive::rusqlite::Row<'_>) -> sqlive::rusqlite::Result<Row> {
@@ -175,7 +186,7 @@ fn decode_names(path: &str) -> Result<RelativePath, DbError> {
 }
 
 /// Ask to pin the files `records` under `name`. A download of that name that
-/// is queued stays as it is; one that waits or failed becomes this pin at its
+/// is queued or runs stays as it is; one that waits or failed becomes this pin at its
 /// place: a pin's partial downloads go for the files that this one doesn't
 /// name, and a move loses the copies it made with its link to them
 /// (`folder_copies.rs`).
@@ -183,7 +194,7 @@ pub fn ask_pin(db: &StoreSql, name: &str, records: &[Record]) -> Result<(), DbEr
     let busy = busy(db, DownloadKind::Pin)?;
     let (position, pinned) = match find(db, name)? {
         None => (None, Vec::new()),
-        Some(download) if download.state == DownloadState::Queued => return Ok(()),
+        Some(download) if on_its_way(db, &download)? => return Ok(()),
         Some(download) => (
             Some(take_out(db, &download)?),
             match download.work {
@@ -199,7 +210,7 @@ pub fn ask_pin(db: &StoreSql, name: &str, records: &[Record]) -> Result<(), DbEr
 
 /// Ask to bring the files `records`, each to its path below the folder of
 /// `work`, back to this device under `name`. A move of that name that is
-/// queued stays as it is. A pin, or a move that waits or failed, becomes this
+/// queued or runs stays as it is. A pin, or a move that waits or failed, becomes this
 /// move at its place; a pin's partial downloads go.
 pub fn ask_move(
     db: &StoreSql,
@@ -210,14 +221,12 @@ pub fn ask_move(
     let busy = busy(db, DownloadKind::Move)?;
     let position = match find(db, name)? {
         None => None,
-        Some(download) => match (&download.work, download.state) {
-            (DownloadWork::Move { .. }, DownloadState::Queued) => return Ok(()),
+        Some(download) => match &download.work {
+            DownloadWork::Move { .. } if on_its_way(db, &download)? => return Ok(()),
             // The same move goes on from the bytes it has.
-            (had @ DownloadWork::Move { .. }, _) if had == work => {
-                return retry(db, &download);
-            }
-            (DownloadWork::Move { .. }, _) => Some(take_out(db, &download)?),
-            (DownloadWork::Pin(files), _) => {
+            had @ DownloadWork::Move { .. } if had == work => return retry(db, &download),
+            DownloadWork::Move { .. } => Some(take_out(db, &download)?),
+            DownloadWork::Pin(files) => {
                 let files = files.clone();
                 let position = take_out(db, &download)?;
                 drop_partials(db, &files)?;
@@ -330,12 +339,12 @@ pub fn fail<P: PendingValue>(
 ) -> Result<bool, DbError> {
     let updated = db.execute(
         "UPDATE coven_downloads SET state=?2,file=?3 WHERE id=?1",
-        (id, failure.state, failure.file),
+        (id, failure.left.state(), failure.file),
     )?;
     if updated == 0 {
         return Ok(false);
     }
-    if failure.state == DownloadState::Failed {
+    if matches!(failure.left, DownloadLeft::Failed) {
         crate::files::folder_copies::unlink(db, id)?;
     }
     coven_database_base::retry::save_failure(
@@ -343,7 +352,7 @@ pub fn fail<P: PendingValue>(
         call,
         &failure.record,
         RetrySubject::Download(id),
-        failure.retry.as_ref(),
+        failure.left.retry(),
     )?;
     Ok(true)
 }
@@ -351,14 +360,43 @@ pub fn fail<P: PendingValue>(
 /// What a failed try of a download leaves.
 #[derive(Clone, Debug)]
 pub struct DownloadFailure<P> {
-    /// `Retrying`, `OriginalUnavailable` or `Failed`.
-    pub state: DownloadState,
+    /// Whether and when the download is tried again.
+    pub left: DownloadLeft,
     /// The file it failed on, when one file's download failed.
     pub file: Option<FileId>,
     /// Why, as sync records it.
     pub record: P,
-    /// When it is tried again, unless it waits for something else.
-    pub retry: Option<RetryWait>,
+}
+
+/// What a failed try leaves of a download.
+#[derive(Clone, Copy, Debug)]
+pub enum DownloadLeft {
+    /// The failure can clear by itself: the next try comes after this wait.
+    Retrying(RetryWait),
+    /// The computer that keeps the store can't read an original (§20.3): the
+    /// next try for it comes after this wait.
+    OriginalUnavailable(RetryWait),
+    /// Trying again can't help: it waits for the app.
+    Failed,
+}
+
+impl DownloadLeft {
+    /// The state that says so in `coven_downloads`.
+    fn state(&self) -> DownloadState {
+        match self {
+            Self::Retrying(_) => DownloadState::Retrying,
+            Self::OriginalUnavailable(_) => DownloadState::OriginalUnavailable,
+            Self::Failed => DownloadState::Failed,
+        }
+    }
+
+    /// The wait for the next try, unless the app must ask for it.
+    fn retry(&self) -> Option<&RetryWait> {
+        match self {
+            Self::Retrying(wait) | Self::OriginalUnavailable(wait) => Some(wait),
+            Self::Failed => None,
+        }
+    }
 }
 
 /// The download `download` is done, in the write that pins its files or
@@ -427,12 +465,14 @@ pub fn set_paused(db: &StoreSql, paused: bool) -> Result<(), DbError> {
     Ok(())
 }
 
-/// Whether a download of `kind` is queued or waits for its next try. One that
-/// failed or waits for an original leaves its kind idle.
+/// Whether a download of `kind` is queued, runs or waits for its next try. One
+/// that failed or waits for an original leaves its kind idle.
 fn busy(db: &StoreSql, kind: DownloadKind) -> Result<bool, DbError> {
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM coven_downloads
-             WHERE kind=?1 AND state IN ('queued','retrying'))",
+             WHERE kind=?1 AND state IN ('queued','retrying'))
+         OR EXISTS(SELECT 1 FROM _coven_running_download AS r
+             CROSS JOIN coven_downloads AS d ON d.id=r.download WHERE d.kind=?1)",
         [kind],
         |r| r.get(0),
     )?)
@@ -505,6 +545,11 @@ pub fn scan_reason(file: &str, template: &str, relation: &str) -> Option<&'stati
             "DELETE FROM coven_downloads",
             "coven_downloads",
         ) => Some("this computer keeping the store ends every download"),
+        (
+            "domains/src/files/file_downloads.rs",
+            "SELECT EXISTS(SELECT 1 FROM coven_downloads WHERE kind=?1 AND state IN ('queued','retrying')) OR EXISTS(SELECT 1 FROM _coven_running_download AS r CROSS JOIN coven_downloads AS d ON d.id=r.download WHERE d.kind=?1)",
+            "r",
+        ) => Some("the process runs at most one download"),
         (
             "app_triggers.rs",
             "UPDATE coven_downloads SET state=state,file=file" | "DELETE FROM coven_downloads",

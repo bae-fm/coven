@@ -18,9 +18,9 @@
 //! never sees them (§17.4, §19.1). Which upload is bound comes from the
 //! queue's own column (`holds`), and the read leaves a record out when its
 //! row names such an upload, a download or a pin, or a move none of whose
-//! uploads is bound. Nor does the state read the pause, the network or a
-//! self-replacement's write pause, which hold trailing uploads only: an
-//! upload's phase reads them beside the facts (`TransferHolds`).
+//! uploads is bound. Nor does the state read the pauses, the network or a
+//! self-replacement's write pause: an upload's phase and a download's read
+//! them beside the facts (`TransferHolds`).
 //!
 //! A live query over these facts runs again whenever one of them changes:
 //! `facts!` reads the files in flight through `coven_sending`, the view
@@ -98,8 +98,9 @@ pub struct UploadFacts<P> {
 
 /// What holds transfers and not the sync state: an upload's phase and a
 /// download's read them beside the facts (§17.4, §17.8, §17.9, §12.3). The
-/// device being offline holds every transfer, and the rest hold trailing
-/// uploads, and no bound one.
+/// device being offline holds every transfer. The rest hold trailing uploads,
+/// and no bound one. Of the downloads, the pause holds each, a metered network
+/// holds a pin, and a self-replacement holds a move to this device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransferHolds {
     /// Whether the platform says that the device can't reach storage (§6.7).
@@ -236,14 +237,14 @@ pub fn read<P: coven_database_base::PendingValue + Clone>(
 }
 
 /// What the phase of each upload in the queue is computed from (§17.9, api.md
-/// E7): the facts the sync state reads, what holds trailing uploads, the
+/// E7): the facts the sync state reads, what else holds transfers, the
 /// whole queue, and what is recorded about each upload, in one committed
 /// snapshot.
 #[derive(Clone, Debug)]
 pub struct QueueFacts<P> {
     /// What the sync state is computed from.
     pub sync: SyncFacts<P>,
-    /// What holds trailing uploads.
+    /// What holds transfers beside them.
     pub holds: TransferHolds,
     /// The queue as the app observes it, every file in it.
     pub queue: crate::UploadQueueState,
@@ -282,7 +283,7 @@ pub const UPLOAD_PHASE_FACTS: i32 = 19;
 /// What one upload's phase is computed from (§17.9, api.md E4), as
 /// `coven_upload_phases` passes it to `_coven_upload_phase` for each upload
 /// in this device's queue, in one committed snapshot: what holds every
-/// transfer, what holds trailing uploads, and the upload's own facts.
+/// transfer, what holds some, and the upload's own facts.
 #[derive(Clone, Debug)]
 pub struct UploadPhaseFacts<P> {
     /// Whether a started connection will plan, and the cooldown holding
@@ -291,7 +292,7 @@ pub struct UploadPhaseFacts<P> {
     /// How the last pass ended, as sync encodes it; none until a pass ends
     /// on this device.
     pub last_pass: Option<Vec<u8>>,
-    /// What holds trailing uploads.
+    /// What holds transfers beside them.
     pub holds: TransferHolds,
     /// This process is sending it now.
     pub sending: bool,
@@ -409,7 +410,7 @@ impl DownloadPhaseFacts {
     }
 }
 
-/// Read the facts, what holds trailing uploads, and the queue with what is
+/// Read the facts, what else holds transfers, and the queue with what is
 /// recorded about each upload, in the caller's snapshot.
 pub fn read_queue<P: coven_database_base::PendingValue + Clone>(
     db: &StoreSql,

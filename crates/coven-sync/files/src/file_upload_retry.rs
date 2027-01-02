@@ -22,8 +22,8 @@ impl FilesInner {
     }
 
     /// When the upload worker must next run without other wakes: the
-    /// earliest due upload retry, or the end of a provider cooldown holding
-    /// the queue. While trailing uploads are held, only the retries of
+    /// end of a provider cooldown holding the queue, or the earliest due
+    /// upload retry. While trailing uploads are held, only the retries of
     /// `bound`, the bound uploads, wake it (§17.4, §17.9). Resuming,
     /// connecting, a network and a completed catch-up wake it themselves.
     pub(crate) fn next_upload_retry(
@@ -35,10 +35,12 @@ impl FilesInner {
         if !open || (held && bound.is_empty()) {
             return None;
         }
-        self.waits
-            .next_wake(|subject| {
+        // A file with no wait of its own goes out as the cooldown ends, though
+        // another file's wait is longer.
+        self.waits.cooldown_wake().or_else(|| {
+            self.waits.next_wake(|subject| {
                 matches!(subject, RetrySubject::Upload(id) if !held || bound.contains(id))
             })
-            .or_else(|| self.waits.cooldown_wake())
+        })
     }
 }

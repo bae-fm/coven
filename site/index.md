@@ -270,10 +270,11 @@ handle.write(move |sql| {
 ### Beyond the disk
 
 Each device caches what it reads, within a budget, and fetches only the chunks
-a read needs. A pin keeps a file whole for offline.
+a read needs. A pin keeps a file whole for offline: the app asks for it by a
+name of its own, and coven downloads the file.
 
 ```rust
-handle.pin(&[recording]).await?;
+handle.pin("recording", &[recording]).await?;
 ```
 
 </div>

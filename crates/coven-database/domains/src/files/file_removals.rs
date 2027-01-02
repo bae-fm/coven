@@ -81,15 +81,17 @@ fn copies(db: &StoreSql, held: &BTreeSet<String>) -> Chosen {
     let mut folders = BTreeSet::new();
     let mut released = Vec::new();
     for (path, temporary, state, size, modified_at) in &rows {
-        let bytes = match (state.as_str(), size, modified_at) {
-            ("writing", None, None) => CopyBytes::Temporary(temporary.into()),
-            ("placed" | "lost", Some(size), Some(modified_at)) => CopyBytes::Placed {
-                size: u64::try_from(*size).map_err(|_| DbError::DamagedDatabase)?,
-                modified_at: coven_database_base::user_file::decode_time(modified_at)?,
-            },
+        let copy = match (state.as_str(), size, modified_at) {
+            ("writing", None, None) => RecordedCopy::writing(temporary.into()),
+            ("placed" | "lost", Some(size), Some(modified_at)) => RecordedCopy::placed(
+                temporary.into(),
+                path.into(),
+                u64::try_from(*size).map_err(|_| DbError::DamagedDatabase)?,
+                coven_database_base::user_file::decode_time(modified_at)?,
+            ),
             _ => return Err(DbError::DamagedDatabase),
         };
-        released.push(Released::Copy { path: path.clone(), state: state.clone(), bytes });
+        released.push(Released::Copy { path: path.clone(), state: state.clone(), copy });
         for folder in db.query(
             "SELECT folder FROM _coven_copy_folders WHERE copy=?1 AND made=1",
             [path],
@@ -175,41 +177,22 @@ impl OwnedFile {
 }
 
 /// A committed removal.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Released {
     /// Bytes in the store's directory. No row names them: the schema
     /// refuses to record a named path, or to name a recorded one.
     Owned(OwnedFile),
-    /// A copy coven wrote at `path` in a folder the person picked, in the
-    /// state its record was chosen in.
-    /// A recorded copy to remove.
-    /// A recorded copy to remove.
+    /// A copy coven wrote in a folder the person picked.
     Copy {
-        /// The path.
+        /// The path its record names it by.
         path: String,
-        /// The state its record has.
+        /// The state its record was chosen in.
         state: String,
-        /// What the copy must hold to be removed.
-        bytes: CopyBytes,
+        /// The copy as that record says it is.
+        copy: RecordedCopy,
     },
     /// A folder coven made for copies that are all going.
     Folder(String),
-}
-
-/// A copy's bytes as its record says they are.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CopyBytes {
-    /// Still being written, at its temporary name.
-    Temporary(std::path::PathBuf),
-    /// At its path, with the size and modification time it had there.
-    /// A copy placed with this size and modification time.
-    /// A copy placed with this size and modification time.
-    Placed {
-        /// The size it was placed with.
-        size: u64,
-        /// The modification time recorded for it.
-        modified_at: std::time::SystemTime,
-    },
 }
 
 /// Every recorded removal outside `active`, the names a staging write or a
@@ -263,12 +246,7 @@ pub fn remove_bytes(
                     }
                 }
             }
-            Released::Copy { bytes: CopyBytes::Temporary(temporary), .. } => {
-                RecordedCopy::writing(temporary.clone()).remove()
-            }
-            Released::Copy { path, bytes: CopyBytes::Placed { size, modified_at }, .. } => {
-                RecordedCopy::placed(path.into(), *size, *modified_at).remove()
-            }
+            Released::Copy { copy, .. } => copy.remove(),
             Released::Folder(folder) => MadeFolder::at(folder.into()).remove(),
         };
         match result {

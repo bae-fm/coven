@@ -292,4 +292,5 @@ import CovenIO
 #print axioms CovenIO.PendingRecords.repeat_keeps
 #print axioms CovenIO.PendingRecords.reopen_keeps_condition
 #print axioms CovenIO.PendingRecords.ended_only_by_its_end
+#print axioms CovenIO.PendingRecords.reset_keeps_downloads
 #print axioms CovenIO.PendingRecords.condition_changes_only_by_save

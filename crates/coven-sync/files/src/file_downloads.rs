@@ -9,7 +9,7 @@ use super::file_error::{DownloadError, FileFault, FileReadError, TransferError};
 use crate::files::{Files, FilesInner, StorageState};
 use coven_database::{
     DatabaseChanges, DbError, Download, DownloadFailure, DownloadHolds, DownloadId, DownloadKind,
-    DownloadState, DownloadWork, RetrySubject, SqlContext,
+    DownloadLeft, DownloadState, DownloadWork, RetrySubject, SqlContext,
 };
 use coven_foundation::id_source::FileId;
 use coven_foundation::locks::lock_unpoisoned;
@@ -222,17 +222,25 @@ pub(super) async fn told(stopped: &mut watch::Receiver<bool>) {
 /// The download to run next from `queue`, in the order asked: the first that
 /// has not failed, that nothing holds and whose wait is over. One that waits
 /// because nothing answered holds those behind it, which would meet the same.
-/// One that waits after an answer, or for an original, lets them go on.
+/// One that waits after an answer, or for an original, lets them go on. `due`
+/// is asked of each download that hasn't failed, so that a wait that ended
+/// while something else holds its download wakes the worker no more: what holds
+/// it wakes the worker as it ends.
 pub(super) fn next_download(
     queue: Vec<(Download, Option<PendingRecord>)>,
     held: impl Fn(DownloadKind) -> bool,
     due: impl Fn(&Download) -> bool,
 ) -> Option<Download> {
-    for (download, record) in queue {
-        if download.state == DownloadState::Failed || held(download.work.kind()) {
+    let asked: Vec<_> = queue
+        .into_iter()
+        .filter(|(download, _)| download.state != DownloadState::Failed)
+        .map(|(download, record)| (due(&download), download, record))
+        .collect();
+    for (due, download, record) in asked {
+        if held(download.work.kind()) {
             continue;
         }
-        if due(&download) {
+        if due {
             return Some(download);
         }
         if record.is_some_and(|record| record.reason.offline()) {
@@ -321,18 +329,20 @@ impl FilesInner {
         holds.no_storage && matches!(self.storage_state(), StorageState::Released)
     }
 
-    /// When the worker must next run without other wakes: the earliest retry
-    /// of its work, or the end of a provider cooldown holding it.
-    fn next_download_retry(&self) -> Option<Wake> {
+    /// When the worker must next run without other wakes: the end of a provider
+    /// cooldown holding its work, or the earliest retry of it.
+    pub(super) fn next_download_retry(&self) -> Option<Wake> {
         if self.blocked().is_some_and(|blocked| !blocked.cooling()) {
             // What ends the block wakes the worker itself.
             return None;
         }
-        self.waits
-            .next_wake(|subject| {
+        // A download with no wait of its own goes on as the cooldown ends,
+        // though another one's wait is longer.
+        self.waits.cooldown_wake().or_else(|| {
+            self.waits.next_wake(|subject| {
                 matches!(subject, RetrySubject::Download(_) | RetrySubject::Pin(_))
             })
-            .or_else(|| self.waits.cooldown_wake())
+        })
     }
 
     /// One run of `download`, until it finishes, fails or something holds it.
@@ -351,7 +361,8 @@ impl FilesInner {
                 }
             }
         };
-        // A bug in one download fails that one, and the worker goes on.
+        // A bug in one download goes to the app's sink and makes that one wait
+        // for its next try, and the worker goes on.
         let run = async {
             coven_foundation::task::caught("run a download", run)
                 .await
@@ -451,7 +462,7 @@ impl FilesInner {
     /// is tried again after its next wait, persisted before it waits, and one
     /// that an original holds waits as originals do (§20.3). Any other fails
     /// the download until the app retries it, and its end is told.
-    async fn download_failed(
+    pub(super) async fn download_failed(
         &self,
         download: &Download,
         fault: FileFault,
@@ -466,28 +477,25 @@ impl FilesInner {
         self.waits.log_failure(&pending, &reason, &fault.error);
         let record =
             PendingRecord { subject: pending, reason, cause: Some(fault.error.to_string()) };
-        let state = if record.reason.original_unavailable() {
-            DownloadState::OriginalUnavailable
-        } else if record.retry() == Retry::Automatic {
-            DownloadState::Retrying
-        } else {
-            DownloadState::Failed
-        };
         // Each kind of wait counts its own failures in a row.
-        let previous = download.retry.as_ref().filter(|_| download.state == state);
-        let next = match state {
-            DownloadState::OriginalUnavailable => self.waits.next_for_original(previous).map(Some),
-            DownloadState::Retrying => self.waits.next(previous).map(Some),
-            DownloadState::Queued | DownloadState::Failed => Ok(None),
+        let previous = |state| download.retry.as_ref().filter(move |_| download.state == state);
+        let next = if record.reason.original_unavailable() {
+            self.waits
+                .next_for_original(previous(DownloadState::OriginalUnavailable))
+                .map(DownloadLeft::OriginalUnavailable)
+        } else if record.retry() == Retry::Automatic {
+            self.waits.next(previous(DownloadState::Retrying)).map(DownloadLeft::Retrying)
+        } else {
+            Ok(DownloadLeft::Failed)
         };
-        let retry = match next {
-            Ok(retry) => retry,
+        let left = match next {
+            Ok(left) => left,
             Err(error) => {
                 self.waits.hold(subject);
                 return Err(error);
             }
         };
-        let failure = DownloadFailure { state, file: fault.file, record: record.clone(), retry };
+        let failure = DownloadFailure { left, file: fault.file, record: record.clone() };
         let asked = match self.database.fail_download(download.id, failure).await {
             Ok(asked) => asked,
             Err(error) => {
@@ -499,8 +507,8 @@ impl FilesInner {
             self.download_wait_ended(download.id);
             return Ok(());
         }
-        match &retry {
-            Some(wait) => {
+        match &left {
+            DownloadLeft::Retrying(wait) | DownloadLeft::OriginalUnavailable(wait) => {
                 self.waits.arm(subject, wait);
                 // A report while the run failed ends the wait it failed into.
                 if let Some(ending) = self.waits.reports_since(reports) {
@@ -508,7 +516,7 @@ impl FilesInner {
                     self.waits.end_waits_after_report(NetworkOwner::Downloads, &crossed).await?;
                 }
             }
-            None => {
+            DownloadLeft::Failed => {
                 self.waits.forget(subject);
                 self.tell_end(download, DownloadEnded::Failed(record));
             }

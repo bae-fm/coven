@@ -13,7 +13,7 @@ pub mod store;
 #[doc(hidden)]
 pub mod test_support;
 pub use files::file_downloads::{
-    Download, DownloadFailure, DownloadKind, DownloadState, DownloadWork,
+    Download, DownloadFailure, DownloadKind, DownloadLeft, DownloadState, DownloadWork,
 };
 pub use files::file_pins::PinRequest;
 pub use files::file_queue::{

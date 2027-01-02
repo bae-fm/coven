@@ -68,7 +68,7 @@ pub async fn observe(folder: &Path, path: &Path) -> ObservedFile {
 pub async fn place(db: &StoreDatabase, folder: &Path, path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).unwrap();
     FileDatabase::new(db.clone())
-        .place_copy(observe(folder, path).await, hashes(bytes))
+        .place_copy(path.to_owned(), observe(folder, path).await, hashes(bytes))
         .await
         .unwrap();
 }

@@ -1,4 +1,5 @@
-//! A count that one owner raises, and that others wait for and read.
+//! Counts that others wait for and read: how often something happened, as one
+//! owner raises it, and how much of some work is under way.
 
 use tokio::sync::watch;
 
@@ -58,5 +59,40 @@ impl CountWatch {
     /// Count what moved so far as heard: `changed` then waits for more.
     pub fn read(&mut self) {
         self.0.mark_unchanged();
+    }
+}
+
+/// How much of one kind of work is under way. Clones share the count.
+#[derive(Clone, Debug)]
+pub struct UnderWay(watch::Sender<usize>);
+
+impl UnderWay {
+    /// None yet.
+    #[allow(clippy::new_without_default, reason = "an owner says where its count starts")]
+    pub fn new() -> Self {
+        Self(watch::Sender::new(0))
+    }
+
+    /// Count one piece of the work until the returned guard drops.
+    pub fn begin(&self) -> Working {
+        self.0.send_modify(|count| *count += 1);
+        Working(self.clone())
+    }
+
+    /// Resolves once none is under way.
+    pub async fn done(&self) {
+        let mut count = self.0.subscribe();
+        // `self` keeps the sender, so the wait ends only with the count.
+        let _ended = count.wait_for(|count| *count == 0).await;
+    }
+}
+
+/// One piece of work that an [`UnderWay`] counts.
+#[derive(Debug)]
+pub struct Working(UnderWay);
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        self.0 .0.send_modify(|count| *count -= 1);
     }
 }

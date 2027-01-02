@@ -34,8 +34,8 @@ pub struct FolderCopy {
 pub struct MadeCopy {
     /// The copy.
     pub copy: FolderCopy,
-    /// What the copy was when it was placed at its path; `None` while its
-    /// bytes are under its temporary name, or before any exist.
+    /// What the copy is at its path, recorded just before its rename there;
+    /// `None` while its bytes are being written, or before any exist.
     pub placed: Option<PlacedCopy>,
 }
 
@@ -177,15 +177,21 @@ pub fn made_folder(db: &StoreSql, folder: &Path) -> Result<(), DbError> {
     Ok(())
 }
 
-/// A copy is whole and synced at its path, renamed there from its temporary
-/// name, with the size and modification time `observed` read, over the bytes
-/// `hashes` names.
-pub fn place(db: &StoreSql, observed: &ObservedFile, hashes: &FileHashes) -> Result<(), DbError> {
+/// The copy for `path` is whole and synced under its temporary name, with the
+/// size and modification time `observed` read, over the bytes `hashes` names:
+/// its move renames it to `path` next. Recorded first, so a removal knows what
+/// it finds at `path` for coven's.
+pub fn place(
+    db: &StoreSql,
+    path: &Path,
+    observed: &ObservedFile,
+    hashes: &FileHashes,
+) -> Result<(), DbError> {
     let placed = db.execute(
         "UPDATE _coven_copies SET state='placed',size=?2,modified_at=?3,hashes=?4
          WHERE path=?1 AND state='writing'",
         params![
-            text(observed.path())?,
+            text(path)?,
             coven_database_base::sqlite::integer("file size", observed.size())?,
             coven_database_base::user_file::encode_time(observed.modified_at()),
             encode_hashes(hashes),
@@ -197,7 +203,9 @@ pub fn place(db: &StoreSql, observed: &ObservedFile, hashes: &FileHashes) -> Res
     Ok(())
 }
 
-/// The placed copy at `path` is no longer there: the move writes it again.
+/// The placed copy isn't at `path`, because a crash came before its rename or
+/// the person took it away: the move writes it again, from what its temporary
+/// name still has.
 pub fn write_again(db: &StoreSql, path: &Path) -> Result<(), DbError> {
     db.execute(
         "UPDATE _coven_copies SET state='writing',size=NULL,modified_at=NULL,hashes=NULL

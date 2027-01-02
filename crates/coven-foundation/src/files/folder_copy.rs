@@ -200,8 +200,8 @@ impl CopyFolder {
     }
 
     /// Observe the copy at `path`, a path below the folder, without reading
-    /// its bytes: its size and modification time, for the original it
-    /// becomes.
+    /// its bytes: its size and modification time, which a rename keeps, for
+    /// the original it becomes.
     pub async fn observe(&self, path: &Path) -> Result<ObservedFile, ObservationError> {
         self.names(path).map_err(|source| FileError::at("observe copy", path, source))?;
         observe_metadata(path).await
@@ -544,12 +544,60 @@ impl CopyWriter {
         .await
     }
 
-    /// Sync the bytes, then rename them to `path`, where nothing may be, in
-    /// the same folder, so the copy is whole under its final name or not
-    /// there. The copy counts in `batch`, whose flush syncs the folder and
-    /// makes the copy durable before the commit that records it.
-    pub async fn publish(self, path: &Path, batch: &mut FlushBatch) -> Result<(), FileError> {
+    /// Sync the bytes and close the file: the copy is whole, still under its
+    /// temporary name, with the size and modification time it keeps.
+    pub async fn finish(self) -> Result<WrittenCopy, FileError> {
         self.run("sync copy", |file| sync_file(file)).await?;
+        Ok(WrittenCopy {
+            #[cfg(windows)]
+            path: self.path,
+            #[cfg(unix)]
+            parent: self.parent,
+            #[cfg(unix)]
+            name: self.name,
+            #[cfg(windows)]
+            folder: self.folder,
+            bugs: self.bugs,
+        })
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        operation: &'static str,
+        run: impl FnOnce(&mut fs::File) -> io::Result<T> + Send + 'static,
+    ) -> Result<T, FileError> {
+        // Acquire before spawning so later calls wait for cancelled work too.
+        let mut file = self.file.clone().lock_owned().await;
+        let path = self.path.clone();
+        blocking(operation, &self.bugs, move || {
+            run(&mut file).map_err(|source| FileError::at(operation, &path, source))
+        })
+        .await
+    }
+}
+
+/// A copy whose bytes are whole, synced and closed under its temporary name.
+/// Dropping it leaves them for the caller's recorded cleanup.
+pub struct WrittenCopy {
+    #[cfg(windows)]
+    path: PathBuf,
+    /// The open folder holding the copy, which its rename is relative to.
+    #[cfg(unix)]
+    parent: Arc<rustix::fd::OwnedFd>,
+    #[cfg(unix)]
+    name: std::ffi::OsString,
+    #[cfg(windows)]
+    folder: CopyFolder,
+    /// Where a panic in the rename goes once its caller stopped waiting (E15).
+    bugs: BugSinkRef,
+}
+
+impl WrittenCopy {
+    /// Rename the copy to `path`, where nothing may be, in the same folder, so
+    /// it is whole under its final name or not there. The copy counts in
+    /// `batch`, whose flush syncs the folder and makes the copy durable before
+    /// the commit that keeps it.
+    pub async fn place(self, path: &Path, batch: &mut FlushBatch) -> Result<(), FileError> {
         let to = path.to_owned();
         #[cfg(unix)]
         {
@@ -589,52 +637,39 @@ impl CopyWriter {
             Ok(())
         }
     }
-
-    async fn run<T: Send + 'static>(
-        &self,
-        operation: &'static str,
-        run: impl FnOnce(&mut fs::File) -> io::Result<T> + Send + 'static,
-    ) -> Result<T, FileError> {
-        // Acquire before spawning so later calls wait for cancelled work too.
-        let mut file = self.file.clone().lock_owned().await;
-        let path = self.path.clone();
-        blocking(operation, &self.bugs, move || {
-            run(&mut file).map_err(|source| FileError::at(operation, &path, source))
-        })
-        .await
-    }
 }
 
 /// A copy coven recorded writing in a folder the person picked, as its
-/// record reads back (§17.3): its bytes still at their temporary name, or
-/// placed at its path with the size and modification time they had there.
-/// It is made only where coven reads that record.
+/// record reads back (§17.3): its temporary name, and, once it is placed, its
+/// path with the size and modification time it has there. It is made only
+/// where coven reads that record.
 #[derive(Debug)]
 pub struct RecordedCopy {
-    path: PathBuf,
-    placed: Option<(u64, SystemTime)>,
+    temporary: PathBuf,
+    placed: Option<(PathBuf, u64, SystemTime)>,
 }
 
 impl RecordedCopy {
     /// A copy still being written, at its temporary name `temporary`.
     pub fn writing(temporary: PathBuf) -> Self {
-        Self { path: temporary, placed: None }
+        Self { temporary, placed: None }
     }
 
-    /// A copy placed at `path` with `size` and `modified_at`.
-    pub fn placed(path: PathBuf, size: u64, modified_at: SystemTime) -> Self {
-        Self { path, placed: Some((size, modified_at)) }
+    /// A copy recorded placed at `path` with `size` and `modified_at`, and
+    /// then renamed there from `temporary`, unless a crash came between.
+    pub fn placed(temporary: PathBuf, path: PathBuf, size: u64, modified_at: SystemTime) -> Self {
+        Self { temporary, placed: Some((path, size, modified_at)) }
     }
 
-    /// Remove the copy's bytes. A placed copy goes only if it is as coven
-    /// left it: one that changed since is the person's, and stays. Absent
-    /// bytes are gone already.
+    /// Remove the copy's bytes, under either name. A copy at its path goes
+    /// only if it is as coven left it: one that changed since is the
+    /// person's, and stays. Absent bytes are gone already.
     pub fn remove(&self) -> Result<(), FileError> {
-        let Some((size, modified_at)) = self.placed else {
-            return remove(&self.path);
+        remove(&self.temporary)?;
+        let Some((path, size, modified_at)) = &self.placed else {
+            return Ok(());
         };
-        let path = self.path.as_path();
-        match placed_copy(path, size, modified_at)? {
+        match placed_copy(path, *size, *modified_at)? {
             PlacedFile::Absent => {
                 tracing::debug!(path = %path.display(), "copy is already absent");
                 Ok(())

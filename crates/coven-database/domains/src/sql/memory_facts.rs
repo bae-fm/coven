@@ -22,11 +22,12 @@ use coven_database_base::store_failure::StoreHandle;
 use coven_database_base::sync_run_facts::{self, SyncRun, SyncRunFacts};
 use coven_database_base::transfers_in_flight::TransfersInFlight;
 use coven_database_base::{DbError, DownloadId};
+use coven_foundation::counted::UnderWay;
 use sqlive::{HostTables, Setup, SqlValue};
 use std::collections::BTreeSet;
 
 /// The facts of one open store and what changes them: the transfers in flight,
-/// the download it runs, the copies a move holds, the network, the sync it
+/// the download it runs, the copies a move holds and those being removed, the network, the sync it
 /// runs, how far its pass has got and the app's own. Clones share them.
 #[derive(Clone)]
 pub struct ProcessFacts {
@@ -36,6 +37,9 @@ pub struct ProcessFacts {
     app: AppHostTables,
     /// The paths of the copies that the running move holds.
     copies: HeldCopies,
+    /// The removals of copies, and of the folders made for them, under way:
+    /// each chosen under the writer, and run once it is free.
+    removals: UnderWay,
     /// The files this process is sending and downloading now.
     transfers: TransfersInFlight,
     /// The device's network as this process last heard of it.
@@ -57,6 +61,7 @@ impl ProcessFacts {
         Ok(Self {
             app: app.clone(),
             copies: HeldCopies::new(),
+            removals: UnderWay::new(),
             transfers: TransfersInFlight::new(observer.clone(), tables.clone()),
             pass: PassReports::new(observer),
             network: NetworkFacts::new(tables.clone()),
@@ -91,6 +96,13 @@ impl ProcessFacts {
     /// while `read` runs.
     pub fn with_held_copies<R>(&self, read: impl FnOnce(&BTreeSet<String>) -> R) -> R {
         self.copies.with(read)
+    }
+
+    /// The removals of copies, and of the folders made for them, under way.
+    /// One begins under the writer that chose it, and ends once the copies'
+    /// records are gone.
+    pub fn copy_removals(&self) -> &UnderWay {
+        &self.removals
     }
 
     /// Say that this process runs the download `id`, until the returned guard

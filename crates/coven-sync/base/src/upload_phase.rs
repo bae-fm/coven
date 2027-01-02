@@ -153,14 +153,49 @@ enum Phase<R> {
     Failed(R),
 }
 
+/// Which of the holds that stop some transfers only stop one transfer.
+struct Heeds {
+    /// The app's pause.
+    pause: bool,
+    /// The setting to move files only on unmetered networks.
+    metered: bool,
+    /// The write pause of a self-replacement of this member's keys.
+    keys_changing: bool,
+}
+
+/// What a transfer that isn't running waits for, the first that holds. What
+/// holds every transfer (`held_all`) comes first, then the app's pause, then
+/// the device being offline, then a metered network, then a self-replacement's
+/// write pause, then the transfer's own backoff, then its turn. The network
+/// comes before the backoff, since a transfer whose backoff ends still can't
+/// use a network it may not use.
+fn first_wait(
+    held_all: Option<SyncWait>,
+    holds: &TransferHolds,
+    heeds: Heeds,
+    retry_at: Option<SystemTime>,
+) -> TransferWait {
+    if let Some(held) = held_all.and_then(SyncWait::held_transfers) {
+        held
+    } else if holds.paused && heeds.pause {
+        TransferWait::Paused
+    } else if holds.offline {
+        TransferWait::Offline
+    } else if holds.unmetered_only && holds.metered && heeds.metered {
+        TransferWait::Metered
+    } else if holds.keys_changing && heeds.keys_changing {
+        TransferWait::KeysChanging
+    } else if let Some(at) = retry_at {
+        TransferWait::Retrying { at }
+    } else {
+        TransferWait::Queued
+    }
+}
+
 /// What one upload in the queue is doing, a trailing one's included (the
 /// model's `Upload.phase`): sending, stored, failed once its record names a
-/// state, else waiting for the first that holds. What holds every transfer
-/// (`held_all`) comes first, then the pause, which holds a trailing upload
-/// only, then the device being offline, then what else holds a trailing upload
-/// only (a metered network and a self-replacement's write pause), then its
-/// backoff, then its turn. The network comes before the backoff, since an
-/// upload whose backoff ends still can't go out on a network it may not use.
+/// state, else waiting for the first that holds (`first_wait`). The pause, a
+/// metered network and a self-replacement hold a trailing upload only.
 /// `record_of` gives the pending record of what the upload keeps as `R`.
 fn upload_phase<'a, R>(
     held_all: Option<SyncWait>,
@@ -177,21 +212,12 @@ fn upload_phase<'a, R>(
             {
                 return Phase::Failed(record);
             }
-            Phase::Waiting(if let Some(held) = held_all.and_then(SyncWait::held_transfers) {
-                held
-            } else if holds.paused && !upload.bound {
-                TransferWait::Paused
-            } else if holds.offline {
-                TransferWait::Offline
-            } else if holds.unmetered_only && holds.metered && held_on_metered(upload.bound) {
-                TransferWait::Metered
-            } else if holds.keys_changing && !upload.bound {
-                TransferWait::KeysChanging
-            } else if let Some(at) = upload.retry_at {
-                TransferWait::Retrying { at }
-            } else {
-                TransferWait::Queued
-            })
+            let heeds = Heeds {
+                pause: !upload.bound,
+                metered: held_on_metered(upload.bound),
+                keys_changing: !upload.bound,
+            };
+            Phase::Waiting(first_wait(held_all, holds, heeds, upload.retry_at))
         }
     }
 }
@@ -242,7 +268,7 @@ pub fn download_held_by_keys(kind: DownloadKind) -> bool {
 
 /// One download's phase as `coven_download_phases` shows it (the model's
 /// `Download.phase`): running, then what its last try left when that isn't a
-/// wait, then the first wait that holds, in the order of an upload's.
+/// wait, then the first wait that holds (`first_wait`).
 fn download_phase_row(facts: DownloadPhaseFacts) -> Result<DownloadPhaseRow, DbError> {
     if facts.running {
         return Ok(DownloadPhaseRow::Downloading);
@@ -257,22 +283,12 @@ fn download_phase_row(facts: DownloadPhaseFacts) -> Result<DownloadPhaseRow, DbE
     }
     let last = crate::sync_status::last_pass(facts.last_pass)?;
     let held_all = crate::sync_status::held_all(facts.sync, last.as_ref());
-    let holds = &facts.holds;
-    let wait = if let Some(held) = held_all.and_then(SyncWait::held_transfers) {
-        held
-    } else if holds.paused {
-        TransferWait::Paused
-    } else if holds.offline {
-        TransferWait::Offline
-    } else if holds.unmetered_only && holds.metered && download_held_on_metered(facts.kind) {
-        TransferWait::Metered
-    } else if holds.keys_changing && download_held_by_keys(facts.kind) {
-        TransferWait::KeysChanging
-    } else if let Some(at) = facts.retry_at {
-        TransferWait::Retrying { at }
-    } else {
-        TransferWait::Queued
+    let heeds = Heeds {
+        pause: true,
+        metered: download_held_on_metered(facts.kind),
+        keys_changing: download_held_by_keys(facts.kind),
     };
+    let wait = first_wait(held_all, &facts.holds, heeds, facts.retry_at);
     Ok(DownloadPhaseRow::Waiting(wait.kind()))
 }
 

@@ -472,10 +472,7 @@ impl DatabaseInner {
 
     /// Remove what `chosen` names, after the writer that chose it is
     /// released (§21.2, Appendix C.3).
-    fn remove_chosen(
-        &self,
-        chosen: coven_database_domains::files::file_removals::Chosen,
-    ) -> Vec<DbError> {
+    fn remove_chosen(&self, chosen: Releasing) -> Vec<DbError> {
         #[cfg(any(test, feature = "test-utils"))]
         {
             let gate = lock_unpoisoned(&self.removal_gate).clone();
@@ -483,6 +480,8 @@ impl DatabaseInner {
                 gate();
             }
         }
+        // The copies' removal is under way until their records are gone.
+        let Releasing { chosen, _copies } = chosen;
         self.access.remove_released(chosen)
     }
 
@@ -491,7 +490,7 @@ impl DatabaseInner {
     fn finish_removals<R, E: coven_database_base::WriteFailure>(
         &self,
         result: Result<R, E>,
-        chosen: coven_database_domains::files::file_removals::Chosen,
+        chosen: Releasing,
     ) -> Result<R, E> {
         coven_database_base::write_failure::after_cleanup(result, self.remove_chosen(chosen))
     }
@@ -499,16 +498,22 @@ impl DatabaseInner {
 
 /// The removals the write that just ran under `writer` released, chosen
 /// against the staging names and the copies a running move holds (Appendix C.3).
-fn released(
-    writer: &StoreSql,
-    call: &StoreCall<'_>,
-    inner: &DatabaseInner,
-) -> coven_database_domains::files::file_removals::Chosen {
-    inner.staging.with_names(|active| {
-        inner.facts.with_held_copies(|held| {
-            coven_database_domains::files::file_removals::choose(writer, call, active, held)
-        })
-    })
+fn released(writer: &StoreSql, call: &StoreCall<'_>, inner: &DatabaseInner) -> Releasing {
+    use coven_database_domains::files::file_removals::{choose, Released};
+    let chosen = inner.staging.with_names(|active| {
+        inner.facts.with_held_copies(|held| choose(writer, call, active, held))
+    });
+    let copies = chosen.as_ref().is_ok_and(|chosen| {
+        chosen.iter().any(|released| matches!(released, Released::Copy { .. }))
+    });
+    Releasing { chosen, _copies: copies.then(|| inner.facts.copy_removals().begin()) }
+}
+
+/// What a write released, to remove once the writer is free.
+struct Releasing {
+    chosen: coven_database_domains::files::file_removals::Chosen,
+    /// Counts the removal as under way, when copies are among what goes.
+    _copies: Option<coven_foundation::counted::Working>,
 }
 
 impl<M: Mode> StoreDatabase<M> {
