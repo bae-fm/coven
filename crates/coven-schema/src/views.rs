@@ -44,7 +44,7 @@ macro_rules! transfer_holds {
 /// tables coven keeps for the app's triggers to follow
 /// (`pins.rs`, `pin_requests.rs`, `moves.rs`, `upload_queue.rs`, `pending.rs`),
 /// and the sizes of the store's own files (`local_bytes_schema.rs`).
-pub const READABLE: [&str; 32] = [
+pub const READABLE: [&str; 33] = [
     crate::FILES,
     "coven_file_reads",
     "coven_user_files",
@@ -59,6 +59,7 @@ pub const READABLE: [&str; 32] = [
     "coven_downloading",
     "coven_running_download",
     "coven_device_only_placed",
+    "coven_pin_downloaded",
     "coven_cache_bytes",
     "coven_library_bytes",
     "coven_archive_bytes",
@@ -294,6 +295,16 @@ pub(crate) const SCHEMA: &str = concat!(
         SELECT d.name
         FROM _coven_running_download AS c
         CROSS JOIN coven_downloads AS d ON d.id=c.download;",
+    // The files of each pin on its way whose whole copy is on this device and
+    // waits for the write that pins them all. It reads no count of a copy's
+    // bytes, so a live query of it runs again as a file lands and not as its
+    // bytes arrive.
+    "CREATE VIEW coven_pin_downloaded(file) AS
+        SELECT f.file
+        FROM _coven_cache_partials AS p
+        JOIN _coven_stored_files AS f
+            ON f.namespace=p.namespace AND f.object_path=p.object_path
+        WHERE p.whole;",
     // Each namespace's cache on this device, in bytes (§17.8): its budget,
     // its chunks and headers (`cached`), which the budget counts, its
     // pinned whole copies (`pinned`), which it doesn't, and the partial

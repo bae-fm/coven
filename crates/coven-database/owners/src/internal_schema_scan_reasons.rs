@@ -184,6 +184,9 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ("coven_pins", "SELECT * FROM coven_pins", "coven_pins") => {
             Some("the table lists every pinned file")
         }
+        ("coven_pin_downloaded", "SELECT * FROM coven_pin_downloaded", "p" | "f") => Some(
+            "the view lists the files that the pins on their way have whole, each found from its partial copy or from its stored file",
+        ),
         ("coven_pin_requests", "SELECT * FROM coven_pin_requests", "coven_pin_requests") => {
             Some("the table lists every file with a pin request")
         }

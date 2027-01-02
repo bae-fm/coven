@@ -11,7 +11,7 @@ fn notes() -> Vec<SyncedTable> {
 
 const NOTES: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)";
 
-const VIEWS: [&str; 25] = [
+const VIEWS: [&str; 26] = [
     "coven_upload_pause",
     "coven_download_pause",
     "coven_downloads",
@@ -25,6 +25,7 @@ const VIEWS: [&str; 25] = [
     "coven_downloading",
     "coven_running_download",
     "coven_device_only_placed",
+    "coven_pin_downloaded",
     "coven_pins",
     "coven_pin_requests",
     "coven_moves",

@@ -13,18 +13,24 @@ enum Checked {
     Damaged,
 }
 
+/// What the cache file of a file's whole copy has as the copy begins.
+pub(super) struct Begun {
+    /// The content hash of the plaintext in it.
+    pub(super) hash: ContentHasher,
+    /// The first chunk it lacks.
+    pub(super) next: u64,
+    /// The bytes in it: its header and the chunks before `next`.
+    pub(super) written: u64,
+}
+
 impl UploadedFile {
     /// Reserve the copy's cache file and open it for writing: the partial
     /// copy an earlier prepare left, continued from its kept bytes, or else
     /// a new one holding the header. A partial that doesn't check is
     /// deleted and the copy begins anew.
-    ///
-    /// Returns the reservation and its writer, then what the copy holds
-    /// already: the content hash of its plaintext, the first chunk it lacks
-    /// and the bytes in it, its header and the chunks before that one.
     pub(super) async fn begin_whole(
         &self,
-    ) -> Result<(CacheReservation, FileWriter, ContentHasher, u64, u64), TransferError> {
+    ) -> Result<(CacheReservation, FileWriter, Begun), TransferError> {
         let database = &self.owner.database;
         let fresh = || FileName::new(self.owner.ids.new_id().to_string()).expect("UUID cache name");
         let (mut reservation, mut kept) =
@@ -45,13 +51,14 @@ impl UploadedFile {
         match checked {
             Some((hash, next)) => {
                 let (reservation, writer) = self.open_writer(reservation, Some(kept)).await?;
-                Ok((reservation, writer, hash, next, kept))
+                Ok((reservation, writer, Begun { hash, next, written: kept }))
             }
             None => {
                 let (reservation, mut writer) = self.open_writer(reservation, None).await?;
                 let header = self.header.encode();
                 writer.append(&header).await?;
-                Ok((reservation, writer, ContentHasher::new(), 0, header.len() as u64))
+                let written = header.len() as u64;
+                Ok((reservation, writer, Begun { hash: ContentHasher::new(), next: 0, written }))
             }
         }
     }

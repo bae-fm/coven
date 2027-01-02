@@ -3,6 +3,7 @@
 
 use super::*;
 use coven_foundation::files::FileLease;
+use coven_foundation::id_source::FileId;
 use coven_storage::test_utils::{MemoryCopy, MemoryRequest};
 
 /// The size of a request to storage, which a download moves in steps of.
@@ -194,5 +195,85 @@ async fn a_partial_download_goes_with_the_last_record_naming_its_bytes() {
         .unwrap();
     assert!(partial(&f, &file).await.is_none());
     assert!(!path.exists());
+    f.close().await;
+}
+
+/// The files that `coven_pin_downloaded` lists, in a live query of it.
+fn downloaded(f: &Fixture) -> coven_database::LiveQuery<Vec<FileId>, DbError> {
+    f.database.subscribe(coven_database::test_utils::LiveSql::of(
+        "SELECT file FROM coven_pin_downloaded",
+        |r| r.get(0),
+    ))
+}
+
+/// Ben pauses his album's pin with its first track down and its second partway.
+/// The app's query lists the first, which isn't pinned yet, and lists neither
+/// once the pin has both.
+#[tokio::test]
+async fn a_live_query_lists_a_stopped_pins_whole_files() {
+    let (f, second) = with_album().await;
+    let first = f.uploaded("first", vec![5; CHUNK]).await;
+    f.files.stop_background_for_counts().await;
+    f.files.set_transfer_limits(TransferLimits {
+        uploads: std::num::NonZeroUsize::MIN,
+        downloads: std::num::NonZeroUsize::MIN,
+    });
+    let mut rows = downloaded(&f);
+    assert!(rows.next_inline().await.unwrap().unwrap().is_empty());
+    let work = coven_database::DownloadWork::Pin(vec![first.id(), second.id()]);
+    f.database.write(move |sql| sql.ask_download("album", &work)).await.unwrap();
+    f.stopped_at(&second, REQUEST as u64 + 1, f.set_downloads_paused(true)).await;
+    assert_eq!(rows.next_inline().await.unwrap().unwrap(), [first.id()]);
+    let both = vec![first.id(), second.id()];
+    assert_eq!(f.database.files_pinned(both.clone()).await.unwrap(), [Some(false); 2]);
+    f.set_downloads_paused(false).await;
+    f.files.inner.run_downloads().await.unwrap();
+    assert!(rows.next_inline().await.unwrap().unwrap().is_empty());
+    assert_eq!(f.database.files_pinned(both).await.unwrap(), [Some(true); 2]);
+    f.close().await;
+}
+
+/// A query of the files that are down runs again as a file lands, and not as
+/// the bytes of one on its way do.
+#[tokio::test]
+async fn bytes_that_arrive_rerun_no_query_of_the_files_that_are_down() {
+    let f = Fixture::new(Provenance::AppProvided).await;
+    let file = f.uploaded("video", vec![7; CHUNK * 60]).await;
+    stopped_partway(&f, &file).await;
+    let (_, before) = partial(&f, &file).await.unwrap();
+    let mut rows = downloaded(&f);
+    assert!(rows.next_inline().await.unwrap().unwrap().is_empty());
+    f.stopped_at(&file, 2 * REQUEST as u64 + 1, f.set_downloads_paused(true)).await;
+    let (_, after) = partial(&f, &file).await.unwrap();
+    assert!(after > before, "the second request's bytes are kept: {before}, then {after}");
+    assert!(!rows.is_marked_for_rerun());
+    f.close().await;
+}
+
+/// The first that the download watch tells of a pin that goes on is the bytes
+/// it has, so an app that shows a speed doesn't count them as moved.
+#[tokio::test]
+async fn a_resumed_pins_transfer_starts_at_the_bytes_it_has() {
+    let (f, file) = with_album().await;
+    stopped_partway(&f, &file).await;
+    let (_, kept) = partial(&f, &file).await.unwrap();
+    let mut watch = f.database.downloads_in_flight().subscribe();
+    let before = watch.next().await.unwrap();
+    assert!(
+        matches!(&before[..], [coven_database::TransferChange::Reset(files)] if files.is_empty())
+    );
+    let run = f.files.inner.run_downloads();
+    tokio::pin!(run);
+    // The watch is asked first, so it hears each step that the run waits after.
+    let first = tokio::select! {
+        biased;
+        told = watch.next() => told.unwrap().remove(0),
+        result = &mut run => panic!("the run ended before the watch told of it: {result:?}"),
+    };
+    let coven_database::TransferChange::Updated { file: moving, progress } = first else {
+        panic!("the transfer started: {first:?}");
+    };
+    assert_eq!((moving, progress.bytes_transferred), (file.id(), kept));
+    run.await.unwrap();
     f.close().await;
 }

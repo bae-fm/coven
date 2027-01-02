@@ -56,7 +56,9 @@ macro_rules! coven_cache_tables {
         ");
         // A pin's download that stopped, kept apart from the cache: the first
         // `size` bytes of a file's encrypted copy, synced, so the next prepare
-        // of the file continues from them. The cache never counts or evicts
+        // of the file continues from them. `whole` says that they are the
+        // whole copy, checked against the file's content hash, which waits for
+        // the write that pins the download's files together. The cache never counts or evicts
         // them; the app's unpin, the pin they became, or the stored bytes
         // leaving ends them (§17.8, Appendix C.3).
         $visit!(_coven_cache_partials, "
@@ -65,6 +67,7 @@ macro_rules! coven_cache_tables {
                 object_path TEXT NOT NULL,
                 path TEXT NOT NULL UNIQUE,
                 size INTEGER NOT NULL CHECK(size>=0),
+                whole INTEGER NOT NULL CHECK(whole IN (0,1)),
                 PRIMARY KEY(namespace,object_path)
             ) STRICT, WITHOUT ROWID;
             CREATE TRIGGER _coven_cache_partials_unremoved BEFORE INSERT ON _coven_cache_partials BEGIN

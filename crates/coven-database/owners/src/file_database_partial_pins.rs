@@ -68,24 +68,46 @@ impl FileDatabase {
     /// `NoLongerStored` when no record here names the file's stored bytes
     /// any more, and `PinChanged` when the app cancelled the pin or unpinned
     /// the file since the copy was reserved, which ended the partial (§17.8).
-    #[expect(
-        clippy::map_err_ignore,
-        reason = "a size past SQLite's integer is TooLarge, which names the field and size"
-    )]
     pub async fn keep_pin_download(
         &self,
         reservation: &mut CacheReservation,
         size: u64,
     ) -> Result<(), DbError> {
-        let (file, name, kept) =
+        self.record_pin_download(reservation, size, false).await
+    }
+
+    /// Keep the reservation's cache file, `size` synced bytes, as the whole
+    /// copy of its file, checked against the file's content hash, until the
+    /// write that pins it. It fails as `keep_pin_download` does.
+    pub async fn keep_whole_pin_download(
+        &self,
+        reservation: &mut CacheReservation,
+        size: u64,
+    ) -> Result<(), DbError> {
+        self.record_pin_download(reservation, size, true).await
+    }
+
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "a size past SQLite's integer is TooLarge, which names the field and size"
+    )]
+    async fn record_pin_download(
+        &self,
+        reservation: &mut CacheReservation,
+        size: u64,
+        whole: bool,
+    ) -> Result<(), DbError> {
+        let (file, name, recorded) =
             (reservation.file.clone(), reservation.name.clone(), reservation.partial);
         let size = i64::try_from(size).map_err(|_| DbError::TooLarge {
             field: "partial pin download",
             actual: size,
             maximum: i64::MAX as u64,
         })?;
-        self.run(move |db, _, _, _, _| db.transaction(|db| record(db, &file, &name, size, kept)))
-            .await?;
+        self.run(move |db, _, _, _, _| {
+            db.transaction(|db| record(db, &file, &name, Kept { size, whole }, recorded))
+        })
+        .await?;
         reservation.partial = true;
         Ok(())
     }
@@ -142,15 +164,23 @@ fn partial(db: &StoreSql, file: &FileRef) -> Result<Option<(String, u64)>, DbErr
         .transpose()
 }
 
-/// Record that `name` holds `size` synced bytes of `file`'s copy: its row
-/// updated when `kept`, which an unpin may have taken, and else made, naming
-/// the file's copy as a partial for the first time.
+/// What a cache file holds of a file's copy: its first `size` bytes, synced,
+/// and whether they are the whole copy, checked.
+#[derive(Clone, Copy)]
+struct Kept {
+    size: i64,
+    whole: bool,
+}
+
+/// Record that `name` holds `kept` of `file`'s copy: its row updated when it is
+/// `recorded`, which an unpin may have taken, and else made, naming the file's
+/// copy as a partial for the first time.
 fn record(
     db: &StoreSql,
     file: &FileRef,
     name: &FileName,
-    size: i64,
-    kept: bool,
+    kept: Kept,
+    recorded: bool,
 ) -> Result<(), DbError> {
     if !coven_database_domains::files::cache_records::named(db, file)? {
         return Err(DbError::NoLongerStored { file: file.id() });
@@ -161,19 +191,26 @@ fn record(
         return Err(DbError::PinChanged { file: file.id() });
     }
     let object = coven_database_domains::files::cache_records::object_path_of(file)?;
-    if kept {
+    if recorded {
         let updated = db.execute(
-            "UPDATE _coven_cache_partials SET size=?4
+            "UPDATE _coven_cache_partials SET size=?4,whole=?5
              WHERE namespace=?1 AND object_path=?2 AND path=?3",
-            sqlive::rusqlite::params![file.namespace(), object, name.as_str(), size],
+            sqlive::rusqlite::params![
+                file.namespace(),
+                object,
+                name.as_str(),
+                kept.size,
+                kept.whole
+            ],
         )?;
         return if updated == 1 { Ok(()) } else { Err(DbError::PinChanged { file: file.id() }) };
     }
     // The reservation's cleanup record goes before the row names its bytes.
     coven_database_domains::files::file_removals::keep(db, "cache", name.as_str())?;
     db.execute(
-        "INSERT INTO _coven_cache_partials(namespace,object_path,path,size) VALUES(?1,?2,?3,?4)",
-        sqlive::rusqlite::params![file.namespace(), object, name.as_str(), size],
+        "INSERT INTO _coven_cache_partials(namespace,object_path,path,size,whole)
+         VALUES(?1,?2,?3,?4,?5)",
+        sqlive::rusqlite::params![file.namespace(), object, name.as_str(), kept.size, kept.whole],
     )?;
     Ok(())
 }

@@ -16,7 +16,6 @@ pub(super) struct WholeProgress {
 
 impl WholeProgress {
     fn new(meter: TransferMeter, written: u64) -> Self {
-        meter.reached(written);
         Self { meter, here: std::sync::Mutex::new((written, 0)) }
     }
     /// A request received `bytes` more.
@@ -46,18 +45,20 @@ impl UploadedFile {
     /// then. What it wrote and synced before it stops stays as the partial
     /// copy the pin's next run continues.
     pub(crate) async fn keep_whole(&self) -> Result<CacheReservation, TransferError> {
-        // In flight until it ends: finished or failed, as what the download
-        // came to says, or dropped with this call.
+        // The transfer starts with the bytes that the copy has already, so the
+        // watch never tells them as moved. In flight until it ends: finished or
+        // failed, as what the download came to says, or dropped with this call.
+        let (reservation, writer, begun) = self.begin_whole().await?;
         let downloading = self.owner.database.downloads_in_flight().start(
             self.location.uploader(),
             self.location.object(),
             vec![self.file.id()],
             coven_database::TransferProgress {
-                bytes_transferred: 0,
+                bytes_transferred: begun.written,
                 bytes_total: self.header.encrypted_size().map_err(|_| self.integrity())?,
             },
         );
-        let kept = self.assemble_whole(downloading.meter()).await;
+        let kept = self.assemble_whole(reservation, writer, begun, downloading.meter()).await;
         downloading.end(match &kept {
             Ok(_) => TransferEnd::Finished,
             Err(_) => TransferEnd::Failed,
@@ -65,10 +66,9 @@ impl UploadedFile {
         kept
     }
 
-    /// Write the whole copy `keep_whole` keeps, telling `meter` how many of
-    /// the encrypted object's bytes it has: cached chunks count as they are
-    /// copied in, fetched ones as their bytes arrive. It continues the
-    /// partial copy an earlier run left, once the bytes kept check. Up
+    /// Write the rest of the whole copy `keep_whole` keeps, telling `meter` how
+    /// many of the encrypted object's bytes it has: cached chunks count as they
+    /// are copied in, fetched ones as their bytes arrive. Up
     /// to the download limit's number of requests go at once, each taking
     /// its place under that limit as any download does, and their chunks
     /// are written in order: what is written is synced and kept after each
@@ -80,9 +80,12 @@ impl UploadedFile {
     )]
     async fn assemble_whole(
         &self,
+        mut reservation: CacheReservation,
+        mut writer: coven_foundation::files::FileWriter,
+        begun: partial::Begun,
         meter: TransferMeter,
     ) -> Result<CacheReservation, TransferError> {
-        let (mut reservation, mut writer, mut hash, next, written) = self.begin_whole().await?;
+        let partial::Begun { mut hash, next, written } = begun;
         let database = &self.owner.database;
         let progress = Arc::new(WholeProgress::new(meter, written));
         let at_once = self.owner.transfers.limits().downloads.get();
@@ -144,7 +147,7 @@ impl UploadedFile {
             return Err(TransferError::Refused(coven_sync_base::Refusal::ContentHash));
         }
         writer.finish().await?;
-        database.keep_pin_download(&mut reservation, written).await?;
+        database.keep_whole_pin_download(&mut reservation, written).await?;
         Ok(reservation)
     }
 

@@ -69,6 +69,7 @@ fn only_the_spec_tables_are_created() {
                 ("view".into(), "coven_members".into()),
                 ("view".into(), "coven_network".into()),
                 ("view".into(), "coven_operations".into()),
+                ("view".into(), "coven_pin_downloaded".into()),
                 ("view".into(), "coven_retry_effect".into()),
                 ("view".into(), "coven_running_download".into()),
                 ("view".into(), "coven_sending".into()),

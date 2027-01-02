@@ -533,14 +533,15 @@ Some of that bookkeeping decides what the app shows: the files its rows
 reference, where each is and where a read here takes its bytes from, which
 files are still waiting to upload, why, and what each upload is doing, which
 files each move to the cloud holds, which downloads the app asked for, what
-each is doing and which copies it has placed, which files this device keeps
-pinned, how many bytes each namespace's cache holds, what can't proceed, how
-sync is going, how the app's admin operations ended, who the members are, and
-which circles this member is in.
-So the app's SQL can read it through twenty-three views, `coven_uploads`,
+each is doing and which copies it has placed, which files of a pin it has
+downloaded whole, which files this device keeps pinned, how many bytes each
+namespace's cache holds, what can't proceed, how sync is going, how the app's
+admin operations ended, who the members are, and which circles this member is
+in.
+So the app's SQL can read it through twenty-four views, `coven_uploads`,
 `coven_upload_phases`, `coven_sending`, `coven_download_phases`,
 `coven_downloading`, `coven_running_download`, `coven_device_only_placed`,
-`coven_transfers`,
+`coven_pin_downloaded`, `coven_transfers`,
 `coven_upload_pause`, `coven_download_pause`, `coven_network`,
 `coven_cache_bytes`, `coven_sync_state`,
 `coven_sync_status`, `coven_retry_effect`,
@@ -754,6 +755,14 @@ the run left it. A live query of the view runs again as a download starts or end
 placed at its final path, until the write that switches the move's files, or
 the one that ends the move without them (§17.3). It reads coven's own record of
 the copy, so it says the same after a reopen.
+
+`coven_pin_downloaded` lists each file of a pin whose checked whole copy is on
+this device and waits for the write that pins all of the download's files
+(§17.8). Coven has downloaded nine of the ten tracks of Ben's album when he
+pauses it. His app counts the nine in the album's progress, also after a
+restart, though `coven_pins` lists none of them yet. A live query of the view
+runs again when coven has downloaded and checked a whole file, and not as the
+file's bytes arrive.
 
 `coven_transfers` says how much of the work asked for is done. Ben asks for
 three albums to be pinned, and his app shows "Pinning 2 of 3". A finished
@@ -10948,7 +10957,10 @@ two are apart.
   header differs or a chunk fails authentication, is deleted and the file
   downloads again from its first byte. So is one whose complete bytes fail the
   content hash, which also leaves its refusal (§19.1). Without the check, bytes
-  that changed on this device would be pinned as the file.
+  that changed on this device would be pinned as the file. Once coven has
+  checked a partial's bytes, the download watch starts the file's transfer at
+  that count, so an app that shows a speed doesn't count bytes from an earlier
+  run.
 - **A cancel removes what it downloaded.** Ben changes his mind about an album
   that is half fetched, and his app cancels the download. Its partial copies go
   with that write. Without this, bytes for a pin he no longer wants would stay on
@@ -16414,8 +16426,9 @@ device consistent with the database.
 - The views the app's SQL reads use the `coven_` prefix: `coven_uploads`,
   `coven_upload_phases`, `coven_sending`, `coven_download_phases`,
   `coven_downloading`, `coven_running_download`, `coven_device_only_placed`,
-  `coven_transfers`, `coven_upload_pause`, `coven_download_pause`, `coven_network`,
-  `coven_cache_bytes`, `coven_sync_state`, `coven_sync_status`,
+  `coven_pin_downloaded`, `coven_transfers`, `coven_upload_pause`,
+  `coven_download_pause`, `coven_network`, `coven_cache_bytes`,
+  `coven_sync_state`, `coven_sync_status`,
   `coven_retry_effect`, `coven_invites`, `coven_operations`,
   `coven_file_reads`, `coven_user_files`, `coven_members`, `coven_devices`, `coven_circles` and
   `coven_circle_members` ([api.md E4](api.md#e4-reading)). Each reads every
@@ -16647,8 +16660,9 @@ pins) consistent with its database across crashes.
   across crashes and restarts. Its name's removal record goes before the row
   names it, as for a cache entry, and its bytes are synced before the row
   records how many of them are kept; bytes past that count are cut off when the
-  download continues. Deleting it records its name for removal and removes the
-  row first (§17.8).
+  download continues. Once coven has checked the whole copy against the file's
+  content hash, it records in the row that the copy is whole. Deleting it
+  records its name for removal and removes the row first (§17.8).
 - Cancelling staging or a cache write releases its active names. Durable records
   keep any abandoned bytes findable for deletion.
 - A transaction that releases owned bytes records their deletion before

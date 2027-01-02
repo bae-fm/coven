@@ -4406,7 +4406,7 @@ let moved = handle
   histories need not match between devices (§10).
 - Offer a removed row elsewhere with the same key (§8.4); copying to a new key
   can produce two rows. Published owner and unique claims follow slot order.
-- *Coven's state in SQL.* App SQL reads twenty-three views of coven's own tables
+- *Coven's state in SQL.* App SQL reads twenty-four views of coven's own tables
   and nine tables, `coven_files`, `coven_pins`, `coven_pin_requests`,
   `coven_moves`, `coven_upload_queue`, `coven_downloads`, `coven_pending`,
   `coven_library_bytes` and `coven_archive_bytes`, on every handle, in reads,
@@ -4471,7 +4471,9 @@ let moved = handle
 - `coven_device_only_placed` lists the files of a move to this device whose
   copies coven has placed in the chosen folder, until the write that switches
   them or the one that ends the move. Coven stores the placement, so the view
-  lists the same files after a reopen.
+  lists the same files after a reopen. `coven_pin_downloaded` does the same for
+  a pin: it lists the files whose whole copies wait for the write that pins them
+  all.
 - The device's network is the same kind of fact. `coven_network`'s `usable`
   and `metered`, and `coven_uploads.metered`, read it from the store's watch
   of the network (E5), as it stood at the read's snapshot, and a live query
@@ -4701,6 +4703,7 @@ let moved = handle
 | `coven_downloading`: each stored file this process is downloading whole now, for a pin or a move to this device (E8); never stored | `file` | the file's id |
 | `coven_running_download`: the download this process runs now, one row at most ([§4](coven.md#4-writing-locally)); never stored | `name` | the name the app gave it, as in `coven_downloads` |
 | `coven_device_only_placed`: each file whose copy a move to this device has placed and not yet switched (E8) | `file` | the file's id |
+| `coven_pin_downloaded`: each file whose checked whole copy a pin has on this device and has not yet pinned (E8) | `file` | the file's id |
 | `coven_transfers`: each transfer asked for since transfers of its kind were last idle ([§4](coven.md#4-writing-locally)). A row outlasts its transfer's queue, and the write that begins a transfer of an idle kind deletes the kind's earlier rows. A kind of download is idle while none of it is queued, running or retrying, and uploads while `coven_upload_queue` is empty | `kind` | `upload`, `pin` or `move` |
 | | `name` | for an upload its file's id, as in `coven_uploads`; for a pin or a move its download's name |
 | | `finished` | 1 once the transfer finished; 0 until then, and for one that failed or was cancelled |
@@ -8642,9 +8645,10 @@ impl CovenWrite<'_> {
 /// handed to the connection or received, out of the object's whole size.
 /// Known from the transfer's start; never stored. A part counts from where
 /// it starts in the object; a resumed session starts where the provider
-/// confirmed it; a download counts the chunks it already had as it copies
-/// them in, and the bytes of its requests in flight as they arrive, in
-/// whatever order (coven.md §17.8).
+/// confirmed it; a pin that goes on starts at the bytes its partial copy
+/// has; a pin counts cached chunks as it copies them in, and the bytes of
+/// its requests in flight as they arrive, in whatever order (coven.md
+/// §17.8).
 pub struct TransferProgress {
     /// The object's bytes moved so far.
     pub bytes_transferred: u64,
@@ -8897,13 +8901,12 @@ while let Some(changes) = watch.next().await {
 Ana pins an album and storage has lost one song of it. The download fails: its
 row in `coven_download_phases` names the song, and its record in `pending()` says
 why. Nothing of the album is pinned. While the album downloads,
-`coven_downloading` names the songs in flight, and the download watch how far
-each has got: a song's bytes count in pin progress only once it is kept whole,
-so pin progress alone would sit still until then. As each song's transfer ends,
-the watch says how. The song that is lost ends `Failed`, so an app that
-counts a song whole once its transfer ends `Finished` never counts it.
-Without this, the app would see only that the song left `coven_downloading`,
-as a song whose whole copy waits for the download's last write does too.
+`coven_downloading` names the songs in flight, and the download watch says how
+far each has got. `coven_pin_downloaded` lists each song that coven has
+downloaded whole, also after a reopen, and never lists the lost song. An app
+that adds up the sizes of the listed songs and the watch's bytes of the others
+shows how much of the album is on the device. As each song's transfer ends, the
+watch also says how: the lost song's ends `Failed`.
 
 ```rust
 /// Plaintext bytes in a full file, write-part or snapshot chunk: 64 KiB.
@@ -9110,7 +9113,8 @@ impl CovenHandle {
 
     /// How far each file this process is downloading whole has got, by file,
     /// for a pin or a move to this device: every one being downloaded first,
-    /// then each change as its bytes arrive, until the store closes. The
+    /// then each change as its bytes arrive, until the store closes. A pin
+    /// that goes on from a partial copy starts at the bytes it has. The
     /// files are the ones `coven_downloading` lists (E4); the watch is the
     /// one E7 describes.
     pub fn subscribe_download_transfers(&self) -> TransferWatch;

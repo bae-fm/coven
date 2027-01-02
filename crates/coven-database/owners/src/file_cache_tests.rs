@@ -3,7 +3,7 @@ use coven_database_base::sqlite::StoreSql;
 /// leaves it.
 pub(crate) fn partial(db: &StoreSql, object_path: &str, path: &str, size: i64) {
     db.execute(
-        "INSERT INTO _coven_cache_partials(namespace,object_path,path,size) VALUES('files',?1,?2,?3)",
+        "INSERT INTO _coven_cache_partials(namespace,object_path,path,size,whole) VALUES('files',?1,?2,?3,0)",
         (object_path, path, size),
     )
     .unwrap();
@@ -25,8 +25,8 @@ pub(crate) fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
                   CASE WHEN (i/64)%4=0 THEN key END FROM fixture;
          INSERT INTO _coven_cache_budgets(namespace,budget) SELECT 'audience_' || i,1048576 FROM fixture WHERE true ON CONFLICT(namespace) DO UPDATE SET budget=excluded.budget;
          INSERT INTO _coven_cache_writes SELECT 'writing_' || i FROM fixture;
-         INSERT INTO _coven_cache_partials(namespace,object_path,path,size)
-           SELECT audience,'partial_' || i,'partial_' || i,65536 FROM fixture;",
+         INSERT INTO _coven_cache_partials(namespace,object_path,path,size,whole)
+           SELECT audience,'partial_' || i,'partial_' || i,65536,i%8=0 FROM fixture;",
     )
     .unwrap();
 }

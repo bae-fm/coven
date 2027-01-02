@@ -585,6 +585,7 @@ tables like these, so the list stays one query over the database:
 | `coven_download_pause` | store, always exactly one row | `paused` |
 | `coven_downloading` | file this process is downloading whole now | `file` |
 | `coven_running_download` | download this process runs now, one at most | `name` |
+| `coven_pin_downloaded` | file of a pin whose whole copy is on this device, not yet pinned | `file` |
 | `coven_transfers` | upload or download asked for since its kind was last idle | `kind`, `name`, `finished` |
 | `coven_pins` (a table) | file this device keeps pinned | `file` |
 | `coven_pin_requests` (a table) | file a switch to the cloud asked this device to keep whole, not yet pinned | `file` |
