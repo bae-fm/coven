@@ -650,7 +650,7 @@ impl WrittenCopy {
         #[cfg(windows)]
         {
             let (folder, from) = (self.folder.clone_handle(), self.path.clone());
-            blocking("rename copy", &self.bugs, move || {
+            blocking("rename copy", &self.bugs, move || -> Result<(), CopyPathError> {
                 folder.check_below(&to)?;
                 rename_new(&from, &to)
                     .map_err(|source| FileError::at("rename copy", &to, source).into())
