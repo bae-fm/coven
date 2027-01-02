@@ -33,7 +33,7 @@ pub const KEPT_CHANGES: [&str; 18] = [
     "UPDATE coven_upload_queue SET file=file,stored=stored",
     "DELETE FROM coven_upload_queue",
     "INSERT INTO coven_downloads(name,kind,position,state) VALUES('','pin',0,'queued')",
-    "UPDATE coven_downloads SET state=state,file=file",
+    "UPDATE coven_downloads SET state=state,file=file,unanswered=unanswered",
     "DELETE FROM coven_downloads",
     "INSERT INTO coven_pending(record,file,position,cause,move,operation,subject_kind,reason_kind,original_path) VALUES(x'',NULL,0,NULL,NULL,NULL,NULL,NULL,NULL)",
     "UPDATE coven_pending SET record=record,cause=cause,move=move,operation=operation,subject_kind=subject_kind,reason_kind=reason_kind,original_path=original_path",

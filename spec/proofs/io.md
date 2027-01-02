@@ -56,7 +56,9 @@ coordinates say cloud only once storage confirmed the bytes (§17.2).
 `next_is_ready` shows that it picks only one whose wait is over,
 `unanswered_holds_the_rest` that one waiting because nothing answered holds
 those behind it, and `answered_lets_the_rest_go_on` that one waiting after an
-answer, or for an original, doesn't. The model assumes the byte reader,
+answer, or for an original, doesn't. `waitAfter` models what a download waits
+for after a failed try, and `no_answer_keeps_the_original` shows that a try with
+no answer leaves the download waiting for its original. The model assumes the byte reader,
 validator and local writes supply truthful outcomes; it does not prove cipher
 security or filesystem atomicity.
 

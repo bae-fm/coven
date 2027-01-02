@@ -580,7 +580,7 @@ tables like these, so the list stays one query over the database:
 | `coven_network` | store, always exactly one row | `usable`, `metered`, `unmetered_only` |
 | `coven_sync_state` | store, always exactly one row | `state`, `last_synced`, `pending`, `detail` |
 | `coven_upload_queue` (a table) | file waiting in this device's upload queue | `file`, `position`, `stored` |
-| `coven_downloads` (a table) | download the app asked for that hasn't finished | `id`, `name`, `kind`, `position`, `state`, `file`, `folder` |
+| `coven_downloads` (a table) | download the app asked for that hasn't finished | `id`, `name`, `kind`, `position`, `state`, `file`, `folder`, `unanswered` |
 | `coven_download_phases` | download the app asked for that hasn't finished | `name`, `kind`, `position`, `phase`, `wait`, `at`, `file`, `pending`, `files`, `size` |
 | `coven_download_pause` | store, always exactly one row | `paused` |
 | `coven_downloading` | file this process is downloading whole now | `file` |

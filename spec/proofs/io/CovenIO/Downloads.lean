@@ -289,9 +289,30 @@ structure Queued where
   held : Bool
   /-- Its turn to try has come: it waits for nothing. -/
   due : Bool
-  /-- Its last try got no answer from storage. -/
+  /-- It waits because its last try got no answer from storage (`Wait.retry`). -/
   unanswered : Bool
   deriving DecidableEq, Repr
+
+/-- What a download waits for after a try that failed and can clear by itself
+(Rust `download_failed`). -/
+inductive Wait where
+  /-- Its next try, `unanswered` when storage gave no answer. -/
+  | retry (unanswered : Bool)
+  /-- An original that the computer keeping the store can't read. -/
+  | original
+  deriving DecidableEq, Repr
+
+/-- What a download that waited for `before`, if for anything, waits for after a
+try failed with `reason`. -/
+def waitAfter (before : Option Wait) : Reason → Wait
+  | .unavailable (.original _) => .original
+  | .network => if before = some .original then .original else .retry true
+  | _ => .retry false
+
+/-- A try that gets no answer says nothing of the original that a download waits
+for, so it goes on waiting for that original. -/
+theorem no_answer_keeps_the_original : waitAfter (some .original) .network = .original := by
+  simp [waitAfter]
 
 /-- The place of the download that runs next, in the order the app asked. -/
 def next : List Queued → Option Nat

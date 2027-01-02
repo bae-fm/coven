@@ -59,6 +59,9 @@ pub struct Download {
     pub name: String,
     /// What its last try left.
     pub state: DownloadState,
+    /// Whether nothing answered the last try of a download that waits for an
+    /// original.
+    pub unanswered: bool,
     /// The persisted wait after that try, if it armed one (§6.7).
     pub retry: Option<RetryWait>,
     /// What it does, with its files in the order the app named them.
@@ -107,7 +110,7 @@ impl DownloadWork {
 /// Every download, in queue order.
 pub fn read(db: &StoreSql) -> Result<Vec<Download>, DbError> {
     db.query(
-        "SELECT id,name,kind,state,folder FROM coven_downloads ORDER BY position",
+        "SELECT id,name,kind,state,unanswered,folder FROM coven_downloads ORDER BY position",
         [],
         read_row,
     )?
@@ -119,7 +122,7 @@ pub fn read(db: &StoreSql) -> Result<Vec<Download>, DbError> {
 /// The download `name`, if the app asked for one that hasn't ended.
 pub fn find(db: &StoreSql, name: &str) -> Result<Option<Download>, DbError> {
     db.query(
-        "SELECT id,name,kind,state,folder FROM coven_downloads WHERE name=?1",
+        "SELECT id,name,kind,state,unanswered,folder FROM coven_downloads WHERE name=?1",
         [name],
         read_row,
     )?
@@ -149,13 +152,16 @@ fn on_its_way(db: &StoreSql, download: &Download) -> Result<bool, DbError> {
     })
 }
 
-type Row = (DownloadId, String, DownloadKind, DownloadState, Option<Vec<u8>>);
+type Row = (DownloadId, String, DownloadKind, DownloadState, bool, Option<Vec<u8>>);
 
 fn read_row(r: &sqlive::rusqlite::Row<'_>) -> sqlive::rusqlite::Result<Row> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
 }
 
-fn decode(db: &StoreSql, (id, name, kind, state, folder): Row) -> Result<Download, DbError> {
+fn decode(
+    db: &StoreSql,
+    (id, name, kind, state, unanswered, folder): Row,
+) -> Result<Download, DbError> {
     let files = db.query(
         "SELECT file,path FROM _coven_download_files WHERE download=?1 ORDER BY number",
         [id],
@@ -177,7 +183,7 @@ fn decode(db: &StoreSql, (id, name, kind, state, folder): Row) -> Result<Downloa
         _ => return Err(DbError::DamagedDatabase),
     };
     let retry = coven_database_base::retry::find(db, RetrySubject::Download(id))?;
-    Ok(Download { id, name, state, retry, work })
+    Ok(Download { id, name, state, unanswered, retry, work })
 }
 
 /// A path below the picked folder, from the JSON array of names
@@ -323,7 +329,10 @@ pub fn retry(db: &StoreSql, download: &Download) -> Result<(), DbError> {
     begin_transfer(db, kind, &download.name, busy(db, kind)?)?;
     coven_database_base::retry::clear(db, RetrySubject::Download(download.id))?;
     coven_database_base::pending::clear_download(db, download.id)?;
-    db.execute("UPDATE coven_downloads SET state='queued',file=NULL WHERE id=?1", [download.id])?;
+    db.execute(
+        "UPDATE coven_downloads SET state='queued',file=NULL,unanswered=0 WHERE id=?1",
+        [download.id],
+    )?;
     Ok(())
 }
 
@@ -331,14 +340,29 @@ pub fn retry(db: &StoreSql, download: &Download) -> Result<(), DbError> {
 /// failed on, its record, and its next wait when it has one. Nothing when the
 /// app no longer asks for it. Returns whether it does. A failed move's copies
 /// lose their link to it, and the removals take them.
+///
+/// A try that nothing answered says nothing of the original that a download
+/// waits for: such a one keeps its state, its file and its record, and only
+/// its wait changes.
 pub fn fail<P: PendingValue>(
     db: &StoreSql,
     call: &StoreCall<'_>,
     id: DownloadId,
     failure: &DownloadFailure<P>,
 ) -> Result<bool, DbError> {
+    if let DownloadLeft::Unanswered(wait) = &failure.left {
+        let waits_for_original = db.execute(
+            "UPDATE coven_downloads SET unanswered=1
+             WHERE id=?1 AND state='original_unavailable'",
+            [id],
+        )?;
+        if waits_for_original > 0 {
+            coven_database_base::retry::save(db, RetrySubject::Download(id), wait)?;
+            return Ok(true);
+        }
+    }
     let updated = db.execute(
-        "UPDATE coven_downloads SET state=?2,file=?3 WHERE id=?1",
+        "UPDATE coven_downloads SET state=?2,file=?3,unanswered=0 WHERE id=?1",
         (id, failure.left.state(), failure.file),
     )?;
     if updated == 0 {
@@ -373,6 +397,9 @@ pub struct DownloadFailure<P> {
 pub enum DownloadLeft {
     /// The failure can clear by itself: the next try comes after this wait.
     Retrying(RetryWait),
+    /// Nothing answered the try, which can clear by itself too: the next try
+    /// comes after this wait.
+    Unanswered(RetryWait),
     /// The computer that keeps the store can't read an original (§20.3): the
     /// next try for it comes after this wait.
     OriginalUnavailable(RetryWait),
@@ -381,10 +408,11 @@ pub enum DownloadLeft {
 }
 
 impl DownloadLeft {
-    /// The state that says so in `coven_downloads`.
+    /// The state that says so in `coven_downloads`, of a download that waits
+    /// for no original.
     fn state(&self) -> DownloadState {
         match self {
-            Self::Retrying(_) => DownloadState::Retrying,
+            Self::Retrying(_) | Self::Unanswered(_) => DownloadState::Retrying,
             Self::OriginalUnavailable(_) => DownloadState::OriginalUnavailable,
             Self::Failed => DownloadState::Failed,
         }
@@ -393,7 +421,9 @@ impl DownloadLeft {
     /// The wait for the next try, unless the app must ask for it.
     fn retry(&self) -> Option<&RetryWait> {
         match self {
-            Self::Retrying(wait) | Self::OriginalUnavailable(wait) => Some(wait),
+            Self::Retrying(wait) | Self::Unanswered(wait) | Self::OriginalUnavailable(wait) => {
+                Some(wait)
+            }
             Self::Failed => None,
         }
     }
@@ -538,7 +568,7 @@ pub fn scan_reason(file: &str, template: &str, relation: &str) -> Option<&'stati
         ) => Some("the pause table holds at most one row"),
         (
             "domains/src/files/file_downloads.rs",
-            "SELECT id,name,kind,state,folder FROM coven_downloads ORDER BY position",
+            "SELECT id,name,kind,state,unanswered,folder FROM coven_downloads ORDER BY position",
             "coven_downloads",
         ) => Some("the worker reads its whole queue in order"),
         (
@@ -553,7 +583,8 @@ pub fn scan_reason(file: &str, template: &str, relation: &str) -> Option<&'stati
         ) => Some("the process runs at most one download"),
         (
             "app_triggers.rs",
-            "UPDATE coven_downloads SET state=state,file=file" | "DELETE FROM coven_downloads",
+            "UPDATE coven_downloads SET state=state,file=file,unanswered=unanswered"
+            | "DELETE FROM coven_downloads",
             "coven_downloads",
         ) => Some("coven only prepares it, to check the app's triggers on the table"),
         _ => None,

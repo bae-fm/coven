@@ -486,6 +486,112 @@ async fn an_unreadable_original_waits_and_lets_the_next_download_go_on() {
     f.close().await;
 }
 
+/// A store whose computer can't read the original of the download "first",
+/// with the worker stopped, so each test runs the tries itself.
+struct Unplugged {
+    f: Fixture,
+    clock: Arc<FixedClock>,
+    first: FileRef,
+}
+
+impl Unplugged {
+    const MISSING: StorageFailure =
+        StorageFailure::Original(coven_foundation::files::OriginalProblem::Missing);
+
+    async fn new() -> Self {
+        let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(100)));
+        let f = Fixture::with_clock(Provenance::AppProvided, clock.clone()).await;
+        let first = f.uploaded("first", vec![5; CHUNK]).await;
+        f.files.stop_background_for_counts().await;
+        ask_group(&f, "first", &[&first]).await;
+        Self { f, clock, first }
+    }
+
+    async fn failing(&self, failure: StorageFailure) {
+        let read_failures = [(self.f.path(&self.first), failure)].into();
+        self.f.storage.set_faults(Faults { read_failures, ..Faults::none() }).await;
+    }
+
+    async fn first(&self) -> (Download, Option<PendingRecord>) {
+        self.f.download("first").await.unwrap()
+    }
+
+    /// Try the download, which `failure` stops, and return the seconds until
+    /// its next try, once they have passed.
+    async fn fails_with(&self, failure: StorageFailure) -> u64 {
+        self.failing(failure).await;
+        self.f.files.inner.run_downloads().await.unwrap();
+        let retry = self.first().await.0.retry.unwrap();
+        let wait = retry.not_before.duration_since(self.clock.now()).unwrap();
+        self.clock.advance(wait);
+        wait.as_secs()
+    }
+}
+
+/// The computer's drive is unplugged, and then the computer goes to sleep. A try
+/// of the download that waits for the original gets no answer, which says
+/// nothing of the original: the download keeps the file and what was wrong with
+/// it, and lets the ones behind it go on.
+#[tokio::test]
+async fn a_try_with_no_answer_leaves_a_download_waiting_for_its_original() {
+    let store = Unplugged::new().await;
+    let f = &store.f;
+    store.fails_with(Unplugged::MISSING).await;
+    let (_, missing) = store.first().await;
+    store.failing(StorageFailure::Network).await;
+    let second = f.uploaded("second", vec![6; CHUNK]).await;
+    ask_group(f, "second", &[&second]).await;
+    f.files.inner.run_downloads().await.unwrap();
+
+    let (download, record) = store.first().await;
+    assert_eq!((download.state, record), (DownloadState::OriginalUnavailable, missing));
+    assert!(pinned(f, &second).await);
+    store.f.close().await;
+}
+
+/// The waits for an original and those after a try with no answer count their
+/// own failures: each begins at its first wait when the other kind ends.
+#[tokio::test]
+async fn each_kind_of_wait_counts_its_own_failures() {
+    let store = Unplugged::new().await;
+    let mut waits = Vec::new();
+    for failure in [
+        Unplugged::MISSING,
+        Unplugged::MISSING,
+        StorageFailure::Network,
+        StorageFailure::Network,
+        StorageFailure::Network,
+        Unplugged::MISSING,
+        Unplugged::MISSING,
+    ] {
+        waits.push(store.fails_with(failure).await);
+    }
+    assert_eq!(waits, [60, 120, 1, 2, 4, 60, 120]);
+    store.f.close().await;
+}
+
+/// The app retries a download that waits for an original while a try of it
+/// runs, and that try then gets no answer. The retry ended the wait for the
+/// original, so the download waits for an answer.
+#[tokio::test]
+async fn a_retry_during_a_try_ends_the_wait_for_an_original() {
+    let store = Unplugged::new().await;
+    store.fails_with(Unplugged::MISSING).await;
+    let (waiting, _) = store.first().await;
+    store.f.database.write(|sql| sql.retry_download("first")).await.unwrap();
+    let fault = FileFault::of(
+        Some(store.first.id()),
+        FileReadError::Storage(StorageFailure::Network.into()),
+    );
+    let reports = store.f.files.inner.waits.network_reported();
+    store.f.files.inner.download_failed(&waiting, fault, reports).await.unwrap();
+
+    let (download, record) = store.first().await;
+    assert_eq!(download.state, DownloadState::Retrying);
+    assert!(record.unwrap().reason.offline());
+    store.f.close().await;
+}
+
 /// A file that isn't in the cloud is asked for and queues as any other, and its
 /// run fails: storage has no bytes of it.
 async fn a_file_not_in_the_cloud_fails_its_download(kind: DownloadKind) {
@@ -743,6 +849,7 @@ fn a_download(n: i64, failed: bool) -> Download {
         id: DownloadId(n),
         name: n.to_string(),
         state: if failed { DownloadState::Failed } else { DownloadState::Queued },
+        unanswered: false,
         retry: None,
         // A move is held here where the case holds a download.
         work: DownloadWork::Pin(Vec::new()),

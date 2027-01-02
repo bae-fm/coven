@@ -11024,6 +11024,14 @@ first of these that holds it, as for an upload (§17.9):
   the computer (§6.7): Ana may have plugged the drive in by then. The waits are
   longer than an ordinary backoff's, since nothing here hears that a drive is
   back.
+- **A try with no answer leaves the download waiting for its original.** Ana's
+  computer then goes to sleep, and the next try of Ben's download gets no answer.
+  A try with no answer says nothing of track 3, so Ben's phone goes on showing
+  that the original of track 3 is missing. The downloads behind it still go on
+  ([`no_answer_keeps_the_original`](proofs/io/CovenIO/Downloads.lean)). Coven
+  tries it again on the ordinary backoff, from its first wait, until the computer
+  answers. When the computer answers that track 3 is still missing, the waits for
+  the original start again at one minute.
 
 **Asking again changes the download in its place.** Ben asked for an album to be
 pinned, and then decides to have it local. His app asks for the move under the
@@ -16552,7 +16560,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_stored_files` | each file this device's records say is stored: its namespace, uploader, object, the object's path `<uploader>/<object>`, which the cache names its bytes by, and content hash; what `coven_pins` and `coven_pending` find a stored file by; the cache keeps a stored file's bytes while a row here names them (§17.8) |
 | `_coven_file_uploads` | each stored object this device uploads, by id, never reused, so the wait and links that name an upload are never a later one's: its location and key, size, content hash, source, move and provider session, and for a bound upload the number of the write that staged its file, from which this device's writes wait while a file waits for the upload (§17.4, §17.9) |
 | `_coven_upload_files` | the files each queued upload stores: the one its write staged and each a move made over it (§17.9) |
-| `coven_downloads` | each download the app asked for, by an id never reused, which its wait, record and copies name: the app's name for it, whether it pins files or moves them to this device, its place in the queue, what its last try left, the file that stopped it, and a move's folder; a public table, which local triggers follow (§17.8) |
+| `coven_downloads` | each download the app asked for, by an id never reused, which its wait, record and copies name: the app's name for it, whether it pins files or moves them to this device, its place in the queue, what its last try left, the file that stopped it, whether nothing answered the last try of one that waits for an original, and a move's folder; a public table, which local triggers follow (§17.8) |
 | `_coven_download_files` | the files of each download, in the order the app named them, each with its size, and for a move its path below the folder as the names the app gave (§17.3, §17.8) |
 | `_coven_download_pause` | one row while the app has paused downloads (§17.8) |
 | `_coven_transfers` | each transfer asked for since transfers of its kind were last idle, an upload by its file and a download by its name, and whether it finished; what `coven_transfers` shows (§4) |
@@ -19222,7 +19230,7 @@ Write-ups explain each model and state its assumptions:
 | Where downloads are checked, including disk-full failures injected through the real Rust reader | (specification) | `proofs/io.md` | §17.7 |
 | A failed download records its first unmet condition and keeps the verified ranges; a failed read leaves the record as it was, so nothing is pending after it, and no read changes what a download left pending | `failure_atomic`, `failed_read_records_nothing`, `read_keeps_pending` | `proofs/io/CovenIO/Downloads.lean` | §17.7 |
 | *Body.* A download runs again by itself exactly after a failure that clears by itself, a lost connection among them, and any other waits for the app; of the disk's failures, those that wait for the app are a full disk, a folder or file that the system refuses, and a file too large for the volume | `runs_again_by_itself`, `lost_connection_runs_again`, `waits_for_the_app`, `absence_waits_for_the_app`, `disk_waits_for_the_app` | `proofs/io/CovenIO/Downloads.lean` | §17.7, §17.8 |
-| *Body.* The next download to run is ready; one that waits because nothing answered holds those behind it, and one that waits after an answer lets them go on | `next_is_ready`, `unanswered_holds_the_rest`, `answered_lets_the_rest_go_on` | `proofs/io/CovenIO/Downloads.lean` | §17.8 |
+| *Body.* The next download to run is ready; one that waits because nothing answered holds those behind it, and one that waits after an answer lets them go on; a try that gets no answer leaves a download waiting for its original | `next_is_ready`, `unanswered_holds_the_rest`, `answered_lets_the_rest_go_on`, `no_answer_keeps_the_original` | `proofs/io/CovenIO/Downloads.lean` | §17.8 |
 | Over budget, a namespace evicts its least recently read entries until its unpinned entries are within budget or nothing more may go, and within budget nothing; a pinned entry, a header whose file still has chunks cached, and another namespace's entries stay; a pinned entry crowds nothing out, since evicting with it present evicts what evicting without it does | `within_budget`, `within_budget_keeps_all`, `pinned_kept`, `other_namespace_kept`, `least_recent_first`, `pinned_crowds_nothing` | `proofs/io/CovenIO/Budget.lean` | §17.8 |
 | The app's unpin removes every entry of the unpinned files' bytes, and evicts nothing else in any namespace | `unpin_removes`, `unpin_keeps_others` | `proofs/io/CovenIO/Budget.lean` | §17.8 |
 | Clearing a namespace's cache leaves it no unpinned entry, keeps every pinned entry, and keeps other namespaces' entries | `clear_empties`, `clear_keeps_pinned`, `clear_other_namespace_kept` | `proofs/io/CovenIO/Budget.lean` | §17.8 |

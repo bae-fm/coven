@@ -460,8 +460,10 @@ impl FilesInner {
 
     /// Record why the run of `download` failed. One that can clear by itself
     /// is tried again after its next wait, persisted before it waits, and one
-    /// that an original holds waits as originals do (§20.3). Any other fails
-    /// the download until the app retries it, and its end is told.
+    /// that an original holds waits as originals do (§20.3). A try of such a
+    /// one that gets no answer says nothing of the original, so the download
+    /// goes on waiting for it. Any other fails the download until the app
+    /// retries it, and its end is told.
     pub(super) async fn download_failed(
         &self,
         download: &Download,
@@ -477,14 +479,18 @@ impl FilesInner {
         self.waits.log_failure(&pending, &reason, &fault.error);
         let record =
             PendingRecord { subject: pending, reason, cause: Some(fault.error.to_string()) };
-        // Each kind of wait counts its own failures in a row.
-        let previous = |state| download.retry.as_ref().filter(move |_| download.state == state);
-        let next = if record.reason.original_unavailable() {
-            self.waits
-                .next_for_original(previous(DownloadState::OriginalUnavailable))
-                .map(DownloadLeft::OriginalUnavailable)
+        // Each kind of wait counts its own failures in a row: the last wait
+        // was for an original when a try was answered that it can't be read.
+        let for_original =
+            download.state == DownloadState::OriginalUnavailable && !download.unanswered;
+        let original = record.reason.original_unavailable();
+        let previous = download.retry.as_ref().filter(|_| for_original == original);
+        let next = if original {
+            self.waits.next_for_original(previous).map(DownloadLeft::OriginalUnavailable)
+        } else if record.reason.offline() {
+            self.waits.next(previous).map(DownloadLeft::Unanswered)
         } else if record.retry() == Retry::Automatic {
-            self.waits.next(previous(DownloadState::Retrying)).map(DownloadLeft::Retrying)
+            self.waits.next(previous).map(DownloadLeft::Retrying)
         } else {
             Ok(DownloadLeft::Failed)
         };
@@ -508,7 +514,9 @@ impl FilesInner {
             return Ok(());
         }
         match &left {
-            DownloadLeft::Retrying(wait) | DownloadLeft::OriginalUnavailable(wait) => {
+            DownloadLeft::Retrying(wait)
+            | DownloadLeft::Unanswered(wait)
+            | DownloadLeft::OriginalUnavailable(wait) => {
                 self.waits.arm(subject, wait);
                 // A report while the run failed ends the wait it failed into.
                 if let Some(ending) = self.waits.reports_since(reports) {

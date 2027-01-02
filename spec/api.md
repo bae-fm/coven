@@ -4689,8 +4689,9 @@ let moved = handle
 | | `name` | the app's name for it |
 | | `kind` | `pin` for files to keep whole on this device, `move` for files to bring back to this device, read as `DownloadKind` |
 | | `position` | its place in the queue, smallest first: the order asked, which a download keeps when the app asks again under its name |
-| | `state` | what its last try left: `queued` with nothing recorded, also while it runs, `retrying` while it waits to be tried again, `original_unavailable` while the computer that keeps the store can't read an original, or `failed` |
-| | `file` | the file that the last try failed on; NULL when queued, or when no one file's work failed |
+| | `state` | what its last try left: `queued` with nothing recorded, also while it runs, `retrying` while it waits to be tried again, `original_unavailable` while the computer that keeps the store can't read an original, or `failed`; a try that gets no answer leaves `original_unavailable` as it is |
+| | `file` | the file that the last try failed on; NULL when queued, or when no one file's work failed; while an original is unavailable, a try that gets no answer leaves it as it is |
+| | `unanswered` | 1 while an original is unavailable and the last try got no answer, 0 otherwise |
 | | `folder` | for a move, the folder the person picked, as the operating system's bytes, the form `coven_user_files.path` holds; NULL for a pin |
 | `coven_download_phases`: what each download in `coven_downloads` is doing (E8); coven's own code computes it in the read and never stores it | `name`, `kind`, `position` | as in `coven_downloads` |
 | | `phase` | the phase's kind, in snake case: `downloading`, `waiting`, `original_unavailable` or `failed` |
