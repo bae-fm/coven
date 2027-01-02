@@ -38,10 +38,8 @@ spirit: an embeddable engine, end-to-end encrypted, edits merge across devices.
 The difference is the backend. Jazz and Evolu sync through their own
 infrastructure, a sync node (Jazz) or a relay (Evolu), both self-hostable, but
 neither is your raw Dropbox/S3 bucket. DXOS replicates peer-to-peer through
-signaling/relay infrastructure rather than an object store. Coven reads and writes
-the user's bucket directly and needs no such component. An app can name a relay for
-one case: a store that [a household's computer keeps](/docs/storage#a-computer-that-keeps-the-store),
-where no address of the computer answers. That relay stores nothing. Jazz and DXOS
+signaling/relay infrastructure rather than an object store. coven has no such
+component at all: it reads and writes the user's bucket directly. Jazz and DXOS
 have group permissions like coven's members and circles; Evolu's multi-user sharing,
 built on asymmetric cryptography, is newer and owner-to-owner rather than a group
 model.

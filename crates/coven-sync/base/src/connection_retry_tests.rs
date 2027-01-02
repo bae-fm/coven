@@ -109,21 +109,6 @@ coven_foundation::test_cases! {
     a_needed_computer_ends_the_wait_for_it(RetryWaits::report_needed);
 }
 
-/// The person's retries and the networks are counted apart from the other reports.
-#[tokio::test]
-async fn retries_and_networks_are_counted_apart() {
-    let fixture = Fixture::new().await;
-    let (database, waits) = fixture.open().await;
-    let counts = || (waits.retries(), waits.networks(), waits.network_reported());
-    waits.report_network();
-    waits.report_found();
-    waits.report_needed();
-    assert_eq!(counts(), (0, 1, 3));
-    waits.report(crate::retry_waits::Ending::Every);
-    assert_eq!(counts(), (1, 1, 4));
-    database.close().await.unwrap();
-}
-
 /// A provider that answered decided the wait, and its cooldown holds every
 /// consumer: a new network changes neither (§6.7).
 #[tokio::test]

@@ -19,20 +19,7 @@ pub(crate) const RUN_TABLE: &str = "CREATE TABLE _coven_sync_run (
         cooling_until INTEGER,
         moved TEXT CHECK(moved IN ('read','claimed')),
         halted INTEGER NOT NULL CHECK(halted IN (0,1)),
-        route TEXT CHECK(route IN ('local','external','relay','none')),
-        relay_serving TEXT CHECK(relay_serving IN ('off','connecting','open','no_vouch',
-            'over_limit','unreachable','blocked','replaced','fault')),
-        relay_limit TEXT CHECK(relay_limit IN ('day_bytes','too_many_devices')),
-        relay_until INTEGER,
-        relay_vouch TEXT CHECK(relay_vouch IN ('off','asking','valid','unanswered',
-            'too_many_requests','too_many_computers','needs_connection','cannot_attest',
-            'revoked','fault')),
-        relay_vouch_until INTEGER,
-        relay_vouch_next INTEGER,
-        CHECK(relay_vouch IS NOT NULL OR (relay_vouch_until IS NULL AND relay_vouch_next IS NULL)),
-        CHECK(relay_serving IS NULL OR relay_limit IS NULL),
-        CHECK((relay_until IS NULL)=(relay_serving IS NOT 'over_limit'
-            AND relay_limit IS NOT 'day_bytes')),
+        route TEXT CHECK(route IN ('local','external','none')),
         CHECK((storage='none')=(provider IS NULL)),
         CHECK((storage='none')=(location IS NULL)),
         CHECK(syncing=1 OR cooling_until IS NULL)
@@ -40,13 +27,10 @@ pub(crate) const RUN_TABLE: &str = "CREATE TABLE _coven_sync_run (
 
 /// The sync run's row outside any store, where no process keeps the tables:
 /// no location recorded, sync not started, and nothing held, moved or
-/// halted, no other computer that keeps the store, no relay, and no vouch, as a
-/// store's row starts.
+/// halted, and no other computer that keeps the store, as a store's row starts.
 pub(crate) const SYNC_NOT_RUN: &str =
     "INSERT INTO _coven_sync_run(id,storage,provider,location,syncing,held,cooling_until,moved,
-        halted,route,relay_serving,relay_limit,relay_until,relay_vouch,relay_vouch_until,
-        relay_vouch_next)
-        VALUES(1,'none',NULL,NULL,0,0,NULL,NULL,0,NULL,NULL,NULL,NULL,NULL,NULL,NULL);";
+        halted,route) VALUES(1,'none',NULL,NULL,0,0,NULL,NULL,0,NULL);";
 
 macro_rules! coven_sync_record_tables {
     ($visit:ident) => {
@@ -74,11 +58,8 @@ macro_rules! coven_sync_record_tables {
 /// when sync last finished, from `_coven_sync_record`.
 pub(crate) const VIEW: &str =
     "CREATE VIEW coven_sync_status(storage,provider,location,last_pass,moved,last_synced,halted,
-            route,relay_serving,relay_limit,relay_until,relay_vouch,relay_vouch_until,
-            relay_vouch_next) AS
-        SELECT u.storage,u.provider,u.location,c.last_pass,u.moved,c.last_synced,u.halted,u.route,
-            u.relay_serving,u.relay_limit,u.relay_until,u.relay_vouch,u.relay_vouch_until,
-            u.relay_vouch_next
+            route) AS
+        SELECT u.storage,u.provider,u.location,c.last_pass,u.moved,c.last_synced,u.halted,u.route
         FROM _coven_sync_record AS c JOIN _coven_sync_run AS u;";
 
 /// The facts, as SQL expressions over `coven_sync_status AS s` and

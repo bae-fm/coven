@@ -4,7 +4,7 @@
 use super::History;
 use coven_crypto::{AccessStatement, CodeStatement};
 use coven_database::{DeviceStop, Removal};
-use coven_format::{admin::StoreChange, path::ObjectPath, MemberAccess};
+use coven_format::{path::ObjectPath, MemberAccess};
 use coven_foundation::id_source::{DeviceId, MemberId};
 use coven_merge::Slot;
 #[cfg(test)]
@@ -134,25 +134,6 @@ impl History {
             }
             (None, ObjectChange::Delete) => false,
         }
-    }
-
-    /// Whether `device` is registered and not gone for good, or a device that
-    /// was registered in its place keeps it so (`RelayAgreement.In`). Each
-    /// registration takes a new id, so the devices form a tree.
-    pub fn keeps_place(&self, device: DeviceId) -> bool {
-        let mut places = vec![device];
-        while let Some(place) = places.pop() {
-            if self.state.devices.contains_key(&place) && self.gone_for_good(place).is_none() {
-                return true;
-            }
-            places.extend(self.cutoffs.iter().filter_map(|cutoff| match cutoff.change {
-                StoreChange::AddDevice { replaces: Some(replaced), .. } if replaced == place => {
-                    Some(cutoff.author)
-                }
-                _ => None,
-            }));
-        }
-        false
     }
 
     /// Whether `device` may end the uploads that `uploader` left, and delete

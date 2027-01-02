@@ -41,7 +41,7 @@ fn own_computer() -> StorageConfig {
         key: coven_crypto::ComputerKeys::generate().unwrap().public(),
         addresses: Some(
             serde_json::from_str(
-                r#"{"number":2,"full":true,"name":"Kitchen Mac","external":null,"local":["192.168.1.20:4717"],"relay":true}"#,
+                r#"{"number":2,"full":true,"name":"Kitchen Mac","external":null,"local":["192.168.1.20:4717"]}"#,
             )
             .unwrap(),
         ),

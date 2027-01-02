@@ -59,9 +59,4 @@ impl CountWatch {
     pub fn read(&mut self) {
         self.0.mark_unchanged();
     }
-
-    /// The count so far.
-    pub fn count(&self) -> u64 {
-        *self.0.borrow()
-    }
 }

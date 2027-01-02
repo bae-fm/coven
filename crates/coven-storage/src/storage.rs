@@ -181,15 +181,6 @@ pub trait Storage: Send + Sync {
     fn read_part_size(&self) -> Option<std::num::NonZeroU64> {
         None
     }
-    /// Whether a relay carries the requests now (§20.2), which sleeps while
-    /// none come: callers then ask less often, and for more at once.
-    fn through_relay(&self) -> bool {
-        false
-    }
-    /// Resolves once [`Self::through_relay`] answers other than `seen`.
-    async fn relay_changes(&self, _seen: bool) {
-        std::future::pending().await
-    }
     /// Install replacement OAuth tokens after the owner commits them to key custody.
     /// S3 and CloudKit refuse OAuth tokens; they use different account credentials.
     async fn set_oauth_tokens(&self, _tokens: crate::OAuthTokens) -> Result<(), StorageError> {

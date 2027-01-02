@@ -77,10 +77,6 @@ pub(crate) struct Reports {
     reported: Count,
     /// The number of the latest retry report; zero before any.
     retried: AtomicU64,
-    /// How often the person asked to retry everything.
-    retries: Count,
-    /// How often the device reached a usable network.
-    networks: Count,
     handled: [AtomicU64; 2],
     /// How often the computer that keeps the store was found.
     found: Count,
@@ -92,8 +88,6 @@ impl Reports {
         Self {
             reported: Count::new(),
             retried: AtomicU64::new(0),
-            retries: Count::new(),
-            networks: Count::new(),
             handled: [AtomicU64::new(0), AtomicU64::new(0)],
             found: Count::new(),
         }
@@ -148,7 +142,6 @@ impl RetryWaits {
     /// another (§6.7). Each owner acts on the report when it next plans;
     /// reports before then coalesce.
     pub fn report_network(&self) {
-        self.network.networks.raise();
         self.report(Ending::Network);
     }
 
@@ -177,7 +170,6 @@ impl RetryWaits {
         let number = self.network.reported.raise_with(|number| {
             if ending == Ending::Every {
                 self.network.retried.store(number, Ordering::SeqCst);
-                self.network.retries.raise();
             }
             number
         });
@@ -186,24 +178,12 @@ impl RetryWaits {
         number
     }
 
-    /// How often the person retried. The report of each comes after its count.
-    pub fn retries(&self) -> u64 {
-        self.network.retries.count()
-    }
-
-    /// How often the device reached a usable network. The report of each comes after
-    /// its count.
-    pub fn networks(&self) -> u64 {
-        self.network.networks.count()
-    }
-
     /// How many reports `owner` has acted on.
     pub(crate) fn handled(&self, owner: NetworkOwner) -> u64 {
         self.network.handled[owner.index()].load(Ordering::SeqCst)
     }
 
-    /// Counts each report, for an owner that waits on its own timers, and for
-    /// the relay, whose waits each of them ends (§20.2).
+    /// Changes with every report, for an owner that waits on its own timers.
     pub fn network_reports(&self) -> CountWatch {
         self.network.reported.watch()
     }

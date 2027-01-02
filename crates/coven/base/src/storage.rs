@@ -129,9 +129,6 @@ pub struct StorageConnections {
     reach: Arc<coven_storage::ComputerReach>,
     /// The way to that computer, followed where it is another one.
     another_computer: Option<computer::AnotherComputer>,
-    /// The relay that the app named, through which devices reach this computer
-    /// while it serves the store.
-    relay: Option<coven_storage::Relay>,
     device: DeviceId,
     ids: IdSourceRef,
     clock: ClockRef,
@@ -159,8 +156,7 @@ pub struct StorageConnections {
 impl StorageConnections {
     /// The connections of one open store, with none made yet. `computer` is
     /// the key of the computer that keeps it, where that is another one, which
-    /// they reach through `reach`. `relay` is the relay that the app named, for
-    /// the computer that keeps the store itself.
+    /// they reach through `reach`.
     pub fn new(
         database: coven_database::StoreDatabase,
         files: coven_sync::Files,
@@ -182,7 +178,6 @@ impl StorageConnections {
         configured: bool,
         computer: Option<coven_crypto::ComputerKey>,
         reach: Arc<coven_storage::ComputerReach>,
-        relay: Option<coven_storage::Relay>,
         keychain: Arc<coven_crypto::custody::StoreKeychain>,
         setup_finishing: bool,
         device: DeviceId,
@@ -233,7 +228,6 @@ impl StorageConnections {
             account: std::sync::Mutex::new(None),
             reach,
             another_computer,
-            relay,
             device,
             ids,
             clock,

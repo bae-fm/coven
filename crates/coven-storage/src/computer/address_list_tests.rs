@@ -43,16 +43,6 @@ fn a_code_has_a_short_list_whole() {
     assert!(!incomplete(&list).for_code().is_full());
 }
 
-/// Turning the relay on or off is a change of the list, so that devices hear
-/// of it.
-#[test]
-fn a_list_with_the_relay_on_says_something_else() {
-    let list = full(3, &["192.168.1.20:4710"]);
-    assert!(!list.says_what(&list.clone().relayed()));
-    assert!(list.clone().relayed().for_code().has_relay());
-    assert!(!list.for_code().has_relay());
-}
-
 /// The external address leads to the computer from anywhere, so it stays. The
 /// last local ones go first.
 #[test]
@@ -73,8 +63,7 @@ fn a_code_leaves_out_the_last_local_addresses() {
 /// The person sees which computer a code names.
 #[test]
 fn a_code_keeps_a_long_name() {
-    let list =
-        AddressList::of_computer(3, "M".repeat(255), None, vec![address("10.0.0.2:1")], false);
+    let list = AddressList::of_computer(3, "M".repeat(255), None, vec![address("10.0.0.2:1")]);
     let list = list.unwrap();
     assert_eq!(list.for_code(), list);
 }
@@ -93,7 +82,6 @@ coven_foundation::test_cases! {
     a_code_keeps_a_part_of_a_list(AddressList {
         external: None, ..incomplete(&full(1, &["mac:1"]))
     });
-    a_code_keeps_the_relays_mark(full(1, &["10.0.0.2:1"]).relayed());
 }
 
 /// `json` is no list of a computer.
@@ -105,22 +93,21 @@ coven_foundation::test_cases! {
     test;
     is_refused;
     a_list_without_an_address_is_refused(
-        r#"{"number":1,"full":true,"name":"Mac","external":null,"local":[],"relay":true}"#);
+        r#"{"number":1,"full":true,"name":"Mac","external":null,"local":[]}"#);
     a_full_list_without_a_name_is_refused(
-        r#"{"number":1,"full":true,"name":null,"external":null,"local":["10.0.0.2:1"],"relay":false}"#);
+        r#"{"number":1,"full":true,"name":null,"external":null,"local":["10.0.0.2:1"]}"#);
     a_list_with_an_empty_name_is_refused(
-        r#"{"number":1,"full":true,"name":" ","external":null,"local":["10.0.0.2:1"],"relay":false}"#);
+        r#"{"number":1,"full":true,"name":" ","external":null,"local":["10.0.0.2:1"]}"#);
     a_list_with_one_devices_address_is_refused(
-        r#"{"number":1,"full":true,"name":"Mac","external":null,"local":["[fe80::1%4]:1"],"relay":false}"#);
+        r#"{"number":1,"full":true,"name":"Mac","external":null,"local":["[fe80::1%4]:1"]}"#);
     a_list_with_an_unknown_field_is_refused(
-        r#"{"number":1,"full":true,"name":"Mac","external":null,"local":["10.0.0.2:1"],"relay":false,"more":1}"#);
+        r#"{"number":1,"full":true,"name":"Mac","external":null,"local":["10.0.0.2:1"],"more":1}"#);
 }
 
 #[test]
 fn a_list_with_too_many_local_addresses_is_refused() {
-    let list = |count| {
-        AddressList::of_computer(1, "Mac".into(), None, vec![address("10.0.0.2:1"); count], false)
-    };
+    let list =
+        |count| AddressList::of_computer(1, "Mac".into(), None, vec![address("10.0.0.2:1"); count]);
     assert!(list(MOST_LOCAL).is_ok());
     assert!(matches!(list(MOST_LOCAL + 1), Err(InvalidList::TooMany)));
 }
@@ -138,5 +125,4 @@ coven_foundation::test_cases! {
     damaged_is_refused;
     a_list_that_is_cut_short_is_refused(|bytes| bytes.truncate(bytes.len() - 1));
     a_list_neither_full_nor_incomplete_is_refused(|bytes| bytes[8] = 2);
-    a_list_whose_relay_is_neither_on_nor_off_is_refused(|bytes| *bytes.last_mut().unwrap() = 2);
 }

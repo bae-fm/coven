@@ -34,19 +34,6 @@ impl OpeningOwners {
             self.clock.clone(),
             self.network.view(),
         );
-        let vouching = self.vouching_key.map(|key| coven_storage::Vouching {
-            key,
-            record: Arc::new(coven_sync::StoreVouch::new(database.clone(), waits.clone())),
-        });
-        let reach = coven_storage::ComputerReach::of_store(
-            self.finder,
-            self.relay.clone(),
-            vouching,
-            waits.network_reports(),
-            self.network.view(),
-            self.clock.clone(),
-            database.bugs().clone(),
-        );
         let network =
             coven_sync::NetworkFollow::start(self.network, waits.clone(), database.clone());
         let steps = Arc::new(coven_sync::OperationSteps::new(
@@ -73,7 +60,7 @@ impl OpeningOwners {
                 self.state.clone(),
             )),
             objects.clone(),
-            reach.clone(),
+            self.reach.clone(),
         );
         let expiry = coven_sync::InviteExpiry::start(
             database.clone(),
@@ -101,8 +88,7 @@ impl OpeningOwners {
             self.storage,
             configured,
             computer,
-            reach,
-            self.relay,
+            self.reach,
             self.keychain.clone(),
             setup_finishing,
             self.device,

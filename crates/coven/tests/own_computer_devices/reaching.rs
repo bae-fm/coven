@@ -5,7 +5,8 @@
 use super::*;
 use crate::served_computer::AWAY;
 use coven_database::test_utils::{Followed, LiveSql};
-use coven_foundation::clock::{within, FixedClock};
+use coven_foundation::clock::{within, Clock, FixedClock, SystemClock};
+use coven_foundation::files::KeptStorage;
 use futures_util::stream;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -481,4 +482,37 @@ coven_foundation::test_cases! {
     a_computer_that_comes_back_ends_the_wait;
     a_computer_that_the_app_finds_ends_the_wait(Says::Found);
     a_computer_that_the_person_needs_ends_the_wait(Says::Needed);
+}
+
+/// A pass that finds nothing new leaves its connections to the next one, also in a
+/// store that is old enough to have a floor, which each pass reads last. A phone
+/// keeps at most 16 idle connections, so passes that closed one each would dial the
+/// Mac again and again.
+#[tokio::test]
+async fn passes_that_find_the_same_floor_reuse_their_connections() {
+    const PASSES: usize = 24;
+    let (computer, road) = (kept_computer::Computer::kept().await, Route::default());
+    let clock = Arc::new(FixedClock::new(SystemClock.now()));
+    let builder = kept_computer::builder(&computer.app).clock(clock.clone());
+    let mac = builder.open(computer.directory.id(), |_| ()).await.unwrap();
+    mac.start_sync().await.unwrap();
+    for _ in 0..3 {
+        passed(&mac).await;
+        clock.advance(Duration::from_secs(31 * 24 * 60 * 60));
+    }
+    passed(&mac).await;
+    let folder = KeptStorage::reading(&computer.directory);
+    let floor = ObjectPath::floor(computer.directory.id());
+    assert!(folder.path().join(floor.as_str()).is_file(), "the store has a floor");
+    road.serve(&mac).await;
+    let phone = Elsewhere::restored(&mac, &road).await;
+    passed(&phone.handle).await;
+    let dials = || road.0.lock().unwrap().dialed;
+    let before = dials();
+    for _ in 0..PASSES {
+        passed(&phone.handle).await;
+    }
+    assert!(dials() - before < PASSES - 16, "{} dials", dials() - before);
+    phone.close().await;
+    mac.close().await.unwrap();
 }

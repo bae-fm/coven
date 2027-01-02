@@ -33,18 +33,11 @@ pub use object_listing::ObjectListing;
 mod provider_check;
 mod provider_ops;
 mod publication;
-mod relay;
 mod request_tally;
 mod setup_waits;
 pub use provider_check::{check_provider, CheckEnd};
 pub use provider_ops::ProviderOps;
 pub use publication::{PublicationGate, PublicationRequest};
-pub use relay::{
-    Attestation, InvalidPhoneId, InvalidRelayName, LentKey, PhoneId, PhonePlatform, Relay,
-    RelayConnector, RelayHeld, RelayLimit, RelayName, RelayServing, RelayStatus, RelayUnreachable,
-    RelayVouch, SavedVouch, ServedRelay, VouchLimit, VouchRecord, VouchStatus, Vouching,
-    VouchingKey, VouchingKeyError, VouchingKeyState, VouchingRefusal,
-};
 pub use request_tally::{RequestCounts, RequestKind, RequestTotal};
 pub use setup_waits::{SetupWaits, SETUP_RATE_LIMIT_WAIT};
 pub mod providers;
@@ -83,8 +76,6 @@ pub use storage::*;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub use connection::test_utils;
-#[cfg(any(test, feature = "test-utils"))]
-pub use relay::{RelayAnswers, TestKey, TestKeyAnswers, TestRelay};
 #[cfg(any(test, feature = "test-utils"))]
 mod recording_clock;
 #[cfg(any(test, feature = "test-utils"))]

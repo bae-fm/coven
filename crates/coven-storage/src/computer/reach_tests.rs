@@ -1,5 +1,5 @@
 use super::*;
-use coven_foundation::clock::{within, FixedClock};
+use coven_foundation::clock::within;
 use coven_foundation::network_watch::{NetworkSource, NetworkWatch, TestNetwork};
 use coven_foundation::task::HeardBugs;
 use futures_util::FutureExt;
@@ -39,10 +39,7 @@ impl Device {
         let source = NetworkSource::Test(network.clone());
         let watch = NetworkWatch::start(&source, &(bugs.clone() as BugSinkRef)).unwrap();
         let finder = Arc::new(Finder::default());
-        let clock = Arc::new(FixedClock::new(std::time::UNIX_EPOCH));
-        let reports = coven_foundation::counted::Count::new().watch();
-        let finds = Some(finder.clone() as Arc<dyn ComputerFinder>);
-        let reach = ComputerReach::of_store(finds, None, None, reports, watch.view(), clock, bugs);
+        let reach = ComputerReach::of_store(Some(finder.clone()), watch.view(), bugs);
         let heard = Arc::new(Mutex::new(0));
         let (searched, hears) = (reach.clone(), heard.clone());
         let computer = coven_crypto::ComputerKeys::generate().unwrap().public();
@@ -81,8 +78,8 @@ impl Device {
         self.reach.found_after(0).iter().map(|(_, address)| address.to_string()).collect()
     }
 
-    fn open(&self, path: Path) -> OpenRoute {
-        self.reach.opened(path, self.reach.joined())
+    fn open(&self, kind: AddressKind) -> OpenRoute {
+        self.reach.opened(kind, self.reach.joined())
     }
 }
 
@@ -94,10 +91,10 @@ fn wifi() -> TestNetwork {
 async fn the_route_is_the_best_open_connections_kind() {
     let device = Device::on(wifi());
     assert_eq!(device.reach.route(), ComputerRoute::None);
-    let external = device.open(Path::External);
+    let external = device.open(AddressKind::External);
     assert_eq!(device.reach.route(), ComputerRoute::External);
     assert!(external.is_current());
-    let local = device.open(Path::Local);
+    let local = device.open(AddressKind::Local);
     assert_eq!(device.reach.route(), ComputerRoute::Local);
     assert!(local.is_current() && !external.is_current());
     drop(local);
@@ -111,12 +108,12 @@ async fn the_route_is_the_best_open_connections_kind() {
 #[tokio::test]
 async fn another_network_starts_the_way_again() {
     let mut device = Device::on(wifi());
-    let earlier = device.open(Path::Local);
-    drop(device.open(Path::External));
+    let earlier = device.open(AddressKind::Local);
+    drop(device.open(AddressKind::External));
     device.network.join(false);
     assert_eq!(device.reach.route(), ComputerRoute::None);
     assert!(!earlier.is_current());
-    let now = device.open(Path::External);
+    let now = device.open(AddressKind::External);
     drop(earlier);
     assert_eq!(device.reach.route(), ComputerRoute::External);
     device.find("10.0.0.9:1");
@@ -132,9 +129,9 @@ async fn another_network_starts_the_way_again() {
 async fn the_finder_looks_until_a_local_address_carries_the_connection() {
     let mut device = Device::on(wifi());
     assert_eq!(device.searches(), (1, true));
-    let external = device.open(Path::External);
+    let external = device.open(AddressKind::External);
     assert_eq!(device.searches(), (1, true));
-    let local = device.open(Path::Local);
+    let local = device.open(AddressKind::Local);
     assert_eq!(device.searches(), (1, false));
     drop((external, local));
     assert_eq!(device.searches(), (2, true));
@@ -166,7 +163,7 @@ async fn the_finder_looks_while_there_is_a_network() {
 #[tokio::test]
 async fn the_finder_looks_on_a_network_without_internet() {
     let mut device = Device::on(wifi());
-    let earlier = device.open(Path::Local);
+    let earlier = device.open(AddressKind::Local);
     device.network.join_without_internet();
     assert!(!earlier.is_current());
     assert_eq!(device.searches(), (1, true));
@@ -233,14 +230,14 @@ async fn a_search_that_ends_begins_again_on_another_network() {
 async fn an_external_connection_has_reasons_to_move() {
     let mut device = Device::on(wifi());
     assert_eq!(device.reach.reasons_to_move(), None);
-    let external = device.open(Path::External);
+    let external = device.open(AddressKind::External);
     let first = device.reach.reasons_to_move().expect("it opened");
     device.find("10.0.0.9:1");
     let second = device.reach.reasons_to_move().expect("an address was found");
-    device.reach.try_better();
+    device.reach.try_local();
     let third = device.reach.reasons_to_move().expect("a list came, or a connection was cut");
     assert!(first < second && second < third);
-    let local = device.open(Path::Local);
+    let local = device.open(AddressKind::Local);
     assert_eq!(device.reach.reasons_to_move(), None);
     drop((external, local));
 }
@@ -252,7 +249,7 @@ async fn a_view_hears_connections_finds_and_networks() {
     let reach = device.reach.clone();
     let mut way = reach.follow();
     assert!(way.changed().now_or_never().is_none());
-    let open = device.open(Path::Local);
+    let open = device.open(AddressKind::Local);
     within(way.changed()).await.expect("a connection opened");
     drop(open);
     within(way.changed()).await.expect("it closed");
@@ -260,23 +257,4 @@ async fn a_view_hears_connections_finds_and_networks() {
     within(way.changed()).await.expect("an address was found");
     device.network.join(false);
     within(way.changed()).await.expect("the network changed");
-}
-
-/// The relay alone carries the device's connections until an address answers, and
-/// again once that connection is gone. Whoever asks less often meanwhile hears
-/// of each change.
-#[tokio::test]
-async fn the_relay_carries_the_requests_until_an_address_does() {
-    let device = Device::on(wifi());
-    let relayed = device.open(Path::Relay);
-    assert!(device.reach.is_relayed());
-    let mut direct = Box::pin(device.reach.relay_changes(true));
-    assert!(direct.as_mut().now_or_never().is_none());
-    let external = device.open(Path::External);
-    within(direct).await;
-    assert!(!device.reach.is_relayed());
-    drop(external);
-    within(device.reach.relay_changes(false)).await;
-    drop(relayed);
-    within(device.reach.relay_changes(true)).await;
 }

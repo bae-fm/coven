@@ -80,7 +80,7 @@ fn locations() -> Vec<StorageConfig> {
         StorageConfig::OwnComputer {
             key: coven_crypto::ComputerKeys::generate().unwrap().public(),
             addresses: Some(list(
-                r#"{"number":3,"full":true,"name":"Ana's Mac","external":"mac.net:4710","local":["192.168.1.20:4710"],"relay":true}"#,
+                r#"{"number":3,"full":true,"name":"Ana's Mac","external":"mac.net:4710","local":["192.168.1.20:4710"]}"#,
             )),
         },
     ]
@@ -198,7 +198,7 @@ fn the_layout_is_the_providers_tag_then_its_own_fields() {
     let told = StorageConfig::OwnComputer {
         key,
         addresses: Some(list(
-            r#"{"number":5,"full":true,"name":"Mac","external":null,"local":["10.0.0.2:258"],"relay":true}"#,
+            r#"{"number":5,"full":true,"name":"Mac","external":null,"local":["10.0.0.2:258"]}"#,
         )),
     };
     assert_eq!(
@@ -206,7 +206,7 @@ fn the_layout_is_the_providers_tag_then_its_own_fields() {
         [
             &[4][..],
             key.as_bytes(),
-            b"\x01\0\0\0\0\0\0\0\x05\x01\0\0\0\x03Mac\0\x01\0\x0a\0\0\x02\x01\x02\x01\0"
+            b"\x01\0\0\0\0\0\0\0\x05\x01\0\0\0\x03Mac\0\x01\0\x0a\0\0\x02\x01\x02\0"
         ]
         .concat()
     );

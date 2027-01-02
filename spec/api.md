@@ -3075,22 +3075,6 @@ impl CovenBuilder {
     /// never use it, nor does a read-only handle.
     pub fn computer_finder(self, finder: Arc<dyn ComputerFinder>) -> Self;
 
-    /// The relay through which a device reaches the computer that keeps the
-    /// store where no address of it answers (§20.2), for the store that the
-    /// builder opens, and for a restore, a join, a pairing, a reset and a
-    /// resumed one. A device uses it while the computer's app has it on
-    /// (`ServingOptions::relay`). Without it, coven asks no relay for anything.
-    /// Other providers never use it, nor does a read-only handle.
-    pub fn relay(self, relay: Relay) -> Self;
-
-    /// The key with which this phone vouches at the relay for the computer that
-    /// keeps the store that the builder opens (§20.2). One key serves each store
-    /// on the phone, so an app gives the same one to each. Coven asks for the
-    /// vouch and renews it by itself. Without it, or without `relay`, the phone
-    /// vouches for no computer, and the relay carries its connections while
-    /// another phone does.
-    pub fn vouching_key(self, key: Arc<dyn VouchingKey>) -> Self;
-
     /// Sign in and commit tokens to coven's session custody for setup, restore
     /// or join. Dropping the future cancels sign-in; failure retains the prior
     /// sign-in. Success returns no tokens to the app.
@@ -3256,8 +3240,6 @@ impl CovenBuilder {
     /// When another computer keeps the store, opening also unlocks the member's
     /// identity, which signs this device's statement to that computer (§20.2).
     /// With other storage it leaves the identity's custody locked.
-    /// The handle reaches that computer at its addresses, and not through a
-    /// relay (§20.2).
     /// A store whose replacement or deletion is unfinished is refused, as
     /// `open` refuses it.
     pub async fn open_read_only(self, store: StoreId) -> Result<CovenReadHandle, ReadOnlyOpenError>;
@@ -4725,13 +4707,7 @@ let moved = handle
 | | `last_pass` | how the last pass ended, read as `LastPass`; NULL until a pass ends on this device, which counts as synced, since setup, joining and restoring read the store to its end |
 | | `moved` | what this handle's running pass moved last: `read` for a slot it hadn't read, `claimed` for a slot it claimed; NULL while it has moved nothing, and on a read-only handle |
 | | `halted` | 1 once the upload worker's or the account follower's panic has halted this handle's sync until the store reopens (E15): no pass records how it ended from then on, so the failure the halt recorded stands; 0 until then, and on a read-only handle |
-| | `route` | which kind of address of the computer that keeps the store carries this device's connection to it ([§20.2](coven.md#a-computer-that-keeps-the-store)), read as `ComputerRoute`: `local`, `external`, `relay` where a relay carries it, or `none` while no connection is open; NULL on the keeping computer, with another provider, and on a read-only handle |
-| | `relay_serving` | on the computer that serves a store, how it stands with the relay ([§20.2](coven.md#a-computer-that-keeps-the-store)), read as `RelayServing`: `off`, `connecting`, `open`, `no_vouch`, `over_limit`, `unreachable`, `blocked`, `replaced` or `fault`; NULL while this handle serves no store |
-| | `relay_limit` | on another device, the limit for which it leaves the relay alone now, read as `RelayLimit`: `day_bytes` or `too_many_devices`; NULL once that wait is over (§20.2), and from the next answer of the relay that names none |
-| | `relay_until` | when the day's limit ends, in milliseconds since the Unix epoch, as the relay says; set with `over_limit` and with `day_bytes`, and NULL with each other value |
-| | `relay_vouch` | on a phone with a `vouching_key`, how it stands as the one that vouches at the relay for the computer that keeps the store ([§20.2](coven.md#a-computer-that-keeps-the-store)), read as `RelayVouch`: `off`, `asking`, `valid`, `unanswered`, `too_many_requests`, `too_many_computers`, `needs_connection`, `cannot_attest`, `revoked` or `fault`; NULL with no such key and until the store connects |
-| | `relay_vouch_until` | when the phone's vouch ends, in milliseconds since the Unix epoch, beside each `relay_vouch`, so a renewal that failed leaves it; NULL while the phone has no vouch |
-| | `relay_vouch_next` | when the phone asks the relay again, in milliseconds since the Unix epoch, where a time decides that; NULL otherwise |
+| | `route` | which kind of address of the computer that keeps the store carries this device's connection to it ([§20.2](coven.md#a-computer-that-keeps-the-store)), read as `ComputerRoute`: `local`, `external`, or `none` while no connection is open; NULL on the keeping computer, with another provider, and on a read-only handle |
 | | `last_synced` | when a pass last reached the end of the sequence, or setup, joining or restoring finished, in milliseconds since the Unix epoch by the store's clock; never earlier than before; NULL until then |
 | `coven_retry_effect`: what the person's retry would do if made now, in one row, from the sync this handle runs, which it stores in memory from its open on (E5) | `effect` | `pass`, `cooling_down`, `failed` or `not_syncing`, computed from the columns below, read as `RetryEffect` with `RetryEffect::read` once or `RetryEffect::live()` in a live query, or, in an app's own query that joins the view, with `RetryEffect::from_columns(effect, cooling_until)` |
 | | `syncing` | 1 while a started connection will plan; 0 from the handle's open until sync starts, and always on a read-only handle |
@@ -5696,17 +5672,16 @@ loop {
           local: vec!["192.168.1.20".parse()?, "[fd12:3456:789a:1::20]".parse()?],
           external: Some("household.example.net:4710".parse()?),
           name: "Living room Mac".into(),
-          relay: true,
       })
       .await?;
   ```
 
   - An address without a port has the one that the computer listens on. The app
-    calls `start_serving` again with the same `listen` when an address, the name
-    or `relay` changes: coven raises the number of the address list, saves it in the
+    calls `start_serving` again with the same `listen` when an address or the
+    name changes: coven raises the number of the address list, saves it in the
     store's folder, and tells each connected device
     ([§20.2](coven.md#a-computer-that-keeps-the-store)). A call that changes
-    none of them keeps the number.
+    neither keeps the number.
   - Codes carry the name and the addresses, so the computer serves the store
     before its first invite or pairing. Until then `create_invite` and
     `add_device` fail with `StorageFailure::InvalidConfiguration`.
@@ -5719,36 +5694,6 @@ loop {
     sync state is `ComputerNotReached`.
   - `coven_sync_status.route` (E4) says which kind of address reaches the
     computer now, such as for "Connected at home".
-  - Where no address leads to the computer, a *relay* can
-    ([§20.2](coven.md#a-computer-that-keeps-the-store)). The app gives the builder
-    of each device the same relay, and the computer's app turns it on with
-    `relay: true`. Coven has no relay of its own and uses none that the app didn't
-    name.
-
-    ```rust
-    let coven = builder.relay(Relay::named("relay.example.net".parse()?));
-    ```
-
-    The computer's app reads `coven_sync_status.relay_serving`, such as for "Your
-    devices reach this Mac from anywhere" with `open`. A device's app reads
-    `relay_limit` beside `ComputerNotReached`, such as for "Today's use of the
-    relay is over until 02:00". The computer serves its direct devices whatever
-    the relay says.
-    `stop_serving` ends the connection to the relay too, and a start that fails,
-    as on a port that another program has, makes none: serve on another port.
-  - A relay can ask that a phone vouches for the computer
-    ([§20.2](coven.md#a-computer-that-keeps-the-store)). The app on the phone gives
-    the builder a `vouching_key`, which makes the key in the phone's hardware,
-    attests it and signs with it. Coven calls it when a vouch is due, and the app
-    calls nothing. The app keeps the key's state where each store of the phone
-    finds it, such as in the keychain.
-
-    ```rust
-    let coven = builder.relay(relay).vouching_key(phone_key.clone());
-    ```
-
-    The app reads `coven_sync_status.relay_vouch`, such as for "Connect to Living
-    room Mac at home once" with `needs_connection`.
   - The app calls `computer_needed` as the person needs the computer now: the
     app came to the front, or they play a track or ask for a pin. The call ends the
     waits that a network report ends ([§6.7](coven.md#67-waiting-and-retrying)),
@@ -5867,21 +5812,19 @@ loop {
   Reconnecting an existing device keeps its registered name. Changed provider
   access is published as `Set access` before committing the new credentials.
 - A started connection runs one complete sync at a time, immediately after a
-  local write or `sync_now`, and every 30 seconds while idle, or every 5 minutes
-  while a relay carries the connection to the computer that keeps the store
-  ([§6.7](coven.md#67-waiting-and-retrying)), subject to
+  local write or `sync_now`, and every 30 seconds while idle, subject to
   connection backoff and provider cooldowns. Stopping finishes the active pass
   first; closing ends it where it waits.
   - `sync_often(interval)` makes idle passes come at most `interval` apart
     until the `SyncOftenGuard` it returns drops, such as while a screen shows
     a restore code and waits for the new device to register. With several
     guards held, the shortest interval wins; once the last drops, idle passes
-    return to every 30 seconds, or 5 minutes through a relay. The next idle pass
-    comes `interval` after the last pass ended, so taking a guard when that time
-    has passed runs one at once. Connection backoff and provider cooldowns still hold every pass.
+    return to every 30 seconds. The next idle pass comes `interval` after the
+    last pass ended, so taking a guard when that time has passed runs one at
+    once. Connection backoff and provider cooldowns still hold every pass.
     A waiting join takes the same kind of guard from its `JoinControl`
     (`check_often`), held by the same mechanism; only the idle loop caps the
-    wait, at the 30 seconds or 5 minutes above, the join's checks do not.
+    wait at 30 seconds, the join's checks do not.
     Coven sets no lower bound: each idle pass costs its requests, two for a
     quiet one. The request outlives stopping and starting sync, and runs no
     pass while sync is stopped ([§6.7](coven.md#67-waiting-and-retrying)).
@@ -6404,8 +6347,6 @@ pub enum ComputerRoute {
     Local,
     /// Its external address.
     External,
-    /// The relay that the app named.
-    Relay,
     /// No connection to the computer is open.
     None,
 }
@@ -6413,181 +6354,6 @@ impl ComputerRoute { pub fn name(self) -> &'static str; }
 impl FromStr for ComputerRoute { type Err = UnknownName; }
 impl types::ToSql for ComputerRoute;
 impl types::FromSql for ComputerRoute;
-
-/// The domain name of a relay, in lowercase, with no scheme, port or path.
-pub struct RelayName(/* private */);
-impl RelayName { pub fn as_str(&self) -> &str; }
-impl FromStr for RelayName { type Err = InvalidRelayName; }
-impl Display for RelayName;
-
-/// A relay that the app names (§20.2).
-#[derive(Clone)]
-pub struct Relay(/* private */);
-impl Relay {
-    /// The relay called `name`, reached over HTTPS, with its certificate checked
-    /// as each other server's is.
-    pub fn named(name: RelayName) -> Self;
-    /// The relay's domain name.
-    pub fn name(&self) -> &RelayName;
-}
-
-/// How the computer that serves a store stands with the relay (§20.2), as
-/// `coven_sync_status.relay_serving` holds it.
-pub enum RelayServing {
-    /// The app has the relay off, or gave none.
-    Off,
-    /// The computer has yet to hear from the relay.
-    Connecting,
-    /// Devices reach the computer through the relay.
-    Open,
-    /// The relay knows the computer, and no phone vouches for it, so no device
-    /// reaches it there.
-    NoVouch,
-    /// The day's bytes are used up, until `relay_until`.
-    OverLimit,
-    /// The relay can't be reached.
-    Unreachable,
-    /// The relay's owner blocked the computer.
-    Blocked,
-    /// Another computer has the same key, and it connected later.
-    Replaced,
-    /// A fault of coven's keeps the computer from the relay. The bug sink has it
-    /// (E15).
-    Fault,
-}
-impl RelayServing { pub fn name(self) -> &'static str; }
-impl FromStr for RelayServing { type Err = UnknownName; }
-impl types::ToSql for RelayServing;
-impl types::FromSql for RelayServing;
-
-/// A limit of the computer's for which the relay refused this device (§20.2), as
-/// `coven_sync_status.relay_limit` holds it.
-pub enum RelayLimit {
-    /// The computer's connections through the relay used up the day's bytes.
-    DayBytes,
-    /// As many devices as the relay takes for one computer are connected.
-    TooManyDevices,
-}
-impl RelayLimit { pub fn name(self) -> &'static str; }
-impl FromStr for RelayLimit { type Err = UnknownName; }
-impl types::ToSql for RelayLimit;
-impl types::FromSql for RelayLimit;
-
-/// How this phone stands at the relay as the one that vouches for the computer
-/// that keeps the store (§20.2), as `coven_sync_status.relay_vouch` holds it.
-pub enum RelayVouch {
-    /// The computer has the relay off. An earlier vouch stands until its end.
-    Off,
-    /// The phone asks for a vouch or a renewal.
-    Asking,
-    /// The phone vouches for the computer.
-    Valid,
-    /// The relay, the computer or the phone's key gave no answer, or the store
-    /// couldn't read what it keeps of the vouch.
-    Unanswered,
-    /// The phone asked the relay too often in one hour.
-    TooManyRequests,
-    /// The phone vouches for as many computers as the relay takes of one phone,
-    /// or has vouched for too many in 30 days.
-    TooManyComputers,
-    /// The computer doesn't know the phone's key yet: the phone has to connect to
-    /// it once, such as on its own network.
-    NeedsConnection,
-    /// This app on this phone can't vouch.
-    CannotAttest,
-    /// The maker of the phone's system revoked the phone's keys.
-    Revoked,
-    /// A fault of coven's keeps the phone from vouching. The bug sink has it
-    /// (E15).
-    Fault,
-}
-impl RelayVouch { pub fn name(self) -> &'static str; }
-impl FromStr for RelayVouch { type Err = UnknownName; }
-impl types::ToSql for RelayVouch;
-impl types::FromSql for RelayVouch;
-
-/// The phone's key for a relay, which the app keeps (§20.2). One key serves each
-/// store on the phone, and coven's own records are for one store each. So the app
-/// also keeps how far the key came at the relay.
-pub trait VouchingKey: Send + Sync {
-    /// Lend the key, once no other store has it: the relay refuses a request of an
-    /// iPhone whose count isn't higher than the last one's. Dropping what this
-    /// returns gives the key back.
-    async fn lend(&self) -> Box<dyn LentKey>;
-    /// Resolves once the app has put `NotEnrolled` in the place of a lasting
-    /// refusal, as after an update of the app. Coven tries a refused key again at
-    /// no other time.
-    async fn may_try_again(&self);
-}
-
-/// The phone's key while one store has it.
-pub trait LentKey: Send {
-    /// How far the key came at the relay, as `keep` kept it last.
-    fn state(&self) -> VouchingKeyState;
-    /// Keep `state` for each store on the phone, also over a restart, before this
-    /// returns.
-    async fn keep(&mut self, state: VouchingKeyState) -> Result<(), VouchingKeyError>;
-    /// Attest a key that the relay hasn't enrolled, over `bytes`: App Attest's
-    /// `clientDataHash` and Android's attestation challenge are their SHA-256. The
-    /// app makes the key before or in this call.
-    async fn attest(&mut self, bytes: &[u8]) -> Result<Attestation, VouchingKeyError>;
-    /// Sign `bytes` with the enrolled key. An iPhone gives the assertion object,
-    /// over their SHA-256, and an Android phone ECDSA with SHA-256 in DER.
-    async fn sign(&mut self, bytes: &[u8]) -> Result<Vec<u8>, VouchingKeyError>;
-}
-
-/// A key and the proof of the phone's hardware that it made it.
-pub struct Attestation {
-    /// The key's id: the SHA-256 of its 65-byte uncompressed point.
-    pub phone: PhoneId,
-    /// Who made the phone's system.
-    pub platform: PhonePlatform,
-    /// App Attest's attestation object, or the Android key's chain of
-    /// certificates, from its own to Google's root, each in DER after its length
-    /// as two bytes, the high one first.
-    pub bytes: Vec<u8>,
-}
-
-/// What names a phone to a relay, written as 64 lowercase hexadecimal digits.
-pub struct PhoneId(pub [u8; 32]);
-impl Display for PhoneId;
-impl TryFrom<String> for PhoneId { type Error = InvalidPhoneId; }
-
-/// Who made the phone's system.
-pub enum PhonePlatform { Apple, Android }
-
-/// How far the phone's key came at the relay. The app keeps it as coven gives it.
-pub enum VouchingKeyState {
-    /// The relay has none of the phone's keys. The next try attests one.
-    NotEnrolled,
-    /// Coven sent the key's attestation and has no answer yet. The next try asks
-    /// the relay whether it has the key.
-    Sent(PhoneId),
-    /// The relay has the key.
-    Enrolled(PhoneId),
-    /// The relay refuses the phone for good.
-    Refused(VouchingRefusal),
-}
-
-/// Why a phone can't vouch until something about the phone or the app changes.
-pub enum VouchingRefusal {
-    /// The phone can't attest a key, or the relay takes no attestation of this app
-    /// on this phone: a development build, a phone that is unlocked, or a platform
-    /// that the relay has off.
-    CannotAttest,
-    /// The maker of the phone's system revoked the certificate of its keys.
-    Revoked,
-}
-
-/// Why the app's key gave no answer.
-pub enum VouchingKeyError {
-    /// The phone or its maker's service doesn't answer now.
-    NoAnswer(Box<dyn Error + Send + Sync>),
-    /// The phone has lost the key. Coven enrolls another one.
-    KeyGone,
-    /// This phone can't attest a key.
-    CannotAttest,
-}
 
 /// A Dropbox shared folder's or a OneDrive folder's name and web address,
 /// as the member's account read them at this device's latest connection
@@ -7700,9 +7466,6 @@ pub struct ServingOptions {
     /// What the person calls this computer: 1 to 255 bytes with no control
     /// characters.
     pub name: String,
-    /// Whether devices also reach this computer through the relay that the
-    /// builder was given. Devices hear whether it is on.
-    pub relay: bool,
 }
 
 /// How this computer serves a store now.
@@ -7736,8 +7499,6 @@ pub enum NotServing {
     InvalidName(Arc<StorageError>),
     /// The app gave no address at which devices reach this computer.
     NoAddress,
-    /// The options turn the relay on, and the app gave the builder none.
-    NoRelay,
     /// The store's folder or this computer's key can't be used.
     Storage(Arc<StorageError>),
     /// The system refused to listen for another reason.
@@ -7814,9 +7575,8 @@ impl CovenHandle {
 
     /// Serves the store to its members' devices from this computer, which
     /// keeps it, until `stop_serving` or the store closes (§20.2). A call while
-    /// the store is served at the same listening address changes the name, the
-    /// addresses and whether the relay is on, and leaves open direct
-    /// connections. With another listening
+    /// the store is served at the same listening address changes the name and
+    /// the addresses, and leaves open connections. With another listening
     /// address the running server stops first, and a call that then fails
     /// leaves the store unserved.
     pub async fn start_serving(&self, options: ServingOptions) -> Result<Serving, ServingError>;
@@ -7872,8 +7632,8 @@ impl CovenHandle {
     pub async fn stop_sync(&self) -> Result<(), SyncError>;
 
     /// Syncs now instead of at the next idle tick. While idle, coven syncs
-    /// every 30 seconds, or every 5 minutes through a relay, and at once after
-    /// a local write. Requests coalesce while a pass or connection backoff is active; provider cooldowns hold.
+    /// every 30 seconds, and at once after a local write. Requests coalesce
+    /// while a pass or connection backoff is active; provider cooldowns hold.
     pub fn sync_now(&self);
 
     /// The person asked to retry everything now. Ends every ordinary
@@ -7894,7 +7654,7 @@ impl CovenHandle {
     pub fn computer_needed(&self);
 
     /// Idle passes come at most `interval` apart, instead of every 30
-    /// seconds, or 5 minutes through a relay, until the guard drops. The shortest interval held wins.
+    /// seconds, until the guard drops. The shortest interval held wins.
     /// Connection backoff and provider cooldowns hold (§6.7).
     pub fn sync_often(&self, interval: Duration) -> SyncOftenGuard;
 

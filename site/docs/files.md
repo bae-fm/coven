@@ -493,10 +493,7 @@ not in the cache is read by fetching only the encrypted chunks that cover the
 range, neighbouring chunks together up to 1 MiB per request. Each chunk is
 checked as it arrives, and fetched chunks go into the cache. While a file is
 read in order, coven fetches ahead of the reader so playback doesn't wait on
-the network; seeking costs only the chunks under the new position. Through a
-[relay](/docs/storage#a-computer-that-keeps-the-store) coven fetches 16 MiB ahead
-in one run, and the next 16 MiB once the reader has less than 2 MiB left, so that
-the relay can sleep in between. A complete
+the network; seeking costs only the chunks under the new position. A complete
 read in order checks the whole file against its record's content hash before
 returning its last bytes.
 

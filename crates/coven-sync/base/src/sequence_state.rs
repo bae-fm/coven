@@ -173,7 +173,7 @@ impl SequenceState {
         asked
     }
     /// Run idle passes at most `interval` apart, instead of every 30
-    /// seconds, or 5 minutes through a relay, until the guard drops. With several held, the shortest wins.
+    /// seconds, until the guard drops. With several held, the shortest wins.
     /// Connection backoff and provider cooldowns still hold every pass.
     pub fn sync_often(&self, interval: std::time::Duration) -> crate::SyncOftenGuard {
         self.often.hold(interval)

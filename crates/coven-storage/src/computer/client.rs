@@ -14,8 +14,7 @@ use crate::providers::own_computer_error;
 use crate::session::{SessionState, OWN_COMPUTER_PART_SIZE};
 use crate::*;
 use bytes::{Buf, BytesMut};
-use connections::{cut, tend, Lease};
-pub(super) use connections::{Connections, Voucher};
+use connections::{cut, tend, Connections, Lease};
 use coven_crypto::{AccessKeys, ComputerKey};
 use coven_foundation::clock::ClockRef;
 use coven_foundation::id_source::{DeviceId, IdSourceRef, StoreId};
@@ -61,7 +60,6 @@ impl ComputerClient {
             .map_err(|error| own_computer_error(StorageFailure::InvalidConfiguration, error))?;
         let bugs = reach.bugs().clone();
         let connections = Arc::new(Connections::new(
-            *key,
             addresses.clone(),
             access.public(),
             tls,
@@ -169,14 +167,6 @@ impl ProviderOps for ComputerClient {
 
     fn single_request_limit(&self) -> u64 {
         OWN_COMPUTER_PART_SIZE as u64
-    }
-
-    fn through_relay(&self) -> bool {
-        self.connections.through_relay()
-    }
-
-    async fn relay_changes(&self, seen: bool) {
-        self.connections.relay_changes(seen).await
     }
 
     async fn create(

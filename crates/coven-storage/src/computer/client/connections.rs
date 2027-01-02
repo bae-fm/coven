@@ -6,16 +6,15 @@ use crate::computer::access::Introduction;
 use crate::computer::address_list::AddressKind;
 use crate::computer::dialer::{ByteStream, ComputerDialer, DialError};
 use crate::computer::link::{frames, BrokenProtocol, Frame, Incoming, Outgoing};
-use crate::computer::reach::{ComputerReach, ComputerRoute, OpenRoute, Path};
+use crate::computer::reach::{ComputerReach, OpenRoute};
 use crate::computer::tls::DeviceTls;
 use crate::computer::wire::{
     ComputerAnswer, Greeting, Hello, Refusal, Reply, Request, DATA_LIMIT, TOGETHER,
 };
 use crate::computer::{AddressList, ComputerAddress};
 use crate::providers::own_computer_error;
-use crate::relay::NotThrough;
 use crate::{ByteProgress, StorageError, StorageFailure};
-use coven_crypto::{AccessKey, ComputerKey};
+use coven_crypto::AccessKey;
 use coven_foundation::clock::ClockRef;
 use coven_foundation::locks::lock_unpoisoned;
 use coven_foundation::task::report_carried;
@@ -23,14 +22,11 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 use futures_util::task::noop_waker_ref;
 use std::future::{poll_fn, Future};
 use std::io;
-use std::pin::{pin, Pin};
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
-use tokio::sync::{watch, AcquireError, Notify, Semaphore, SemaphorePermit};
-
-mod vouching;
-pub(crate) use vouching::Voucher;
+use tokio::sync::{watch, Notify, Semaphore, SemaphorePermit};
 
 /// How long the addresses have to answer as the computer. A computer on the
 /// same network answers within milliseconds, one across the world within a
@@ -41,43 +37,17 @@ const REACH_WINDOW: Duration = Duration::from_secs(15);
 /// the app looks for it on the local network.
 const FIND_WINDOW: Duration = Duration::from_secs(60);
 
-/// How long the addresses have to answer before the relay is tried too. An
-/// address that drops what it gets says nothing until the system gives up on it,
-/// a minute later.
-const HEAD_START: Duration = Duration::from_secs(1);
-
 /// How long an idle connection is used again. The computer ends one that is
 /// idle for longer than that.
 const IDLE_WINDOW: Duration = Duration::from_secs(60);
 
-/// The same for a connection through the relay, which its own pings watch. It
-/// outlasts the time between two idle passes there, so that a pass takes the
-/// connection of the one before.
-const RELAYED_IDLE_WINDOW: Duration = Duration::from_secs(600);
-
-/// How often the computer's addresses are tried again while the relay carries
-/// the connections. Nothing changes on a phone when a router at the
-/// computer's end comes back.
-const DIRECT_AGAIN: Duration = Duration::from_secs(60);
-
 type Stream = tokio_rustls::client::TlsStream<Box<dyn ByteStream>>;
 
-/// Which paths to the computer a try takes.
+/// Which of the computer's addresses a try dials.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
-    /// Its addresses, and after a head start the relay.
     Each,
-    /// The paths that are better than this one.
-    Better(Path),
-}
-
-impl Scope {
-    fn has(self, path: Path) -> bool {
-        match self {
-            Self::Each => true,
-            Self::Better(than) => path < than,
-        }
-    }
+    Local,
 }
 
 /// An open connection to the computer.
@@ -113,11 +83,7 @@ impl Idle {
         let mut context = Context::from_waker(noop_waker_ref());
         let mut closed = false;
         while let Some((mut connection, since)) = self.0.pop() {
-            let window = match connection.route.path() {
-                Path::Local | Path::External => IDLE_WINDOW,
-                Path::Relay => RELAYED_IDLE_WINDOW,
-            };
-            if now.saturating_sub(since) < window && connection.route.is_current() {
+            if now.saturating_sub(since) < IDLE_WINDOW && connection.route.is_current() {
                 if connection.is_open(told, &mut context) {
                     return (Some(connection), closed);
                 }
@@ -179,41 +145,6 @@ pub(super) struct Lease<'a> {
     connections: &'a Connections,
     connection: Connection,
     _place: SemaphorePermit<'a>,
-    /// Its turn on the relay, where the relay carries the connection.
-    _turn: Turn<'a>,
-}
-
-type Acquiring<'a> =
-    Pin<Box<dyn Future<Output = Result<SemaphorePermit<'a>, AcquireError>> + Send + 'a>>;
-
-/// An exchange's place in the queue for the relay. The relay opens a few
-/// connections for each computer, so a device uses one of them, and its
-/// exchanges take turns on it.
-struct Turn<'a> {
-    /// The place in the queue, until the turn comes.
-    acquiring: Option<Acquiring<'a>>,
-    /// The turn, which the next exchange has once this is dropped.
-    _permit: Option<SemaphorePermit<'a>>,
-}
-
-impl<'a> Turn<'a> {
-    /// A place, which the queue has from the first wait for it on.
-    fn new(turns: &'a Semaphore) -> Self {
-        Self { acquiring: Some(Box::pin(turns.acquire())), _permit: None }
-    }
-
-    /// Resolves once it is this exchange's turn, which then lasts until this
-    /// is dropped. A wait that is given up keeps its place.
-    async fn come(&mut self) {
-        if let Some(acquiring) = &mut self.acquiring {
-            self._permit = Some(acquiring.await.expect("the turns are never closed"));
-            self.acquiring = None;
-        }
-    }
-
-    fn has_come(&self) -> bool {
-        self.acquiring.is_none()
-    }
 }
 
 impl Lease<'_> {
@@ -301,30 +232,8 @@ fn shows_network(error: &DialError) -> bool {
     }
 }
 
-/// A try of an address, and what it led to.
-type Attempt<'a> = Pin<
-    Box<
-        dyn Future<Output = (AddressKind, Result<Stream, (ComputerAddress, DialError)>)>
-            + Send
-            + 'a,
-    >,
->;
-
-/// A try of the relay.
-type Through<'a> = Pin<Box<dyn Future<Output = Result<Stream, RelayFailed>> + Send + 'a>>;
-
-/// Why no connection to the computer came through the relay.
-#[derive(Debug, thiserror::Error)]
-enum RelayFailed {
-    #[error(transparent)]
-    NotThrough(#[from] NotThrough),
-    #[error("nothing answered in {} s", REACH_WINDOW.as_secs())]
-    Silent,
-}
-
 /// This device's connections to one computer.
-pub(crate) struct Connections {
-    key: ComputerKey,
+pub(super) struct Connections {
     access: AccessKey,
     tls: DeviceTls,
     dialer: Arc<dyn ComputerDialer>,
@@ -343,13 +252,10 @@ pub(crate) struct Connections {
     /// One more connection waits.
     kept: Notify,
     places: Semaphore,
-    /// The turns on the relay, one at a time.
-    turns: Semaphore,
 }
 
 impl Connections {
     pub(super) fn new(
-        key: ComputerKey,
         known: Option<AddressList>,
         access: AccessKey,
         tls: DeviceTls,
@@ -359,7 +265,6 @@ impl Connections {
         clock: ClockRef,
     ) -> Self {
         Self {
-            key,
             access,
             tls,
             dialer,
@@ -372,7 +277,6 @@ impl Connections {
             idle: Mutex::new(Idle(Vec::new())),
             kept: Notify::new(),
             places: Semaphore::new(TOGETHER),
-            turns: Semaphore::new(1),
         }
     }
 
@@ -381,64 +285,27 @@ impl Connections {
         lock_unpoisoned(&self.known).clone()
     }
 
-    /// Whether the relay alone carries this device's connections now.
-    pub(super) fn through_relay(&self) -> bool {
-        self.reach.is_relayed()
-    }
-
-    /// Resolves once [`Self::through_relay`] answers other than `seen`.
-    pub(super) async fn relay_changes(&self, seen: bool) {
-        self.reach.relay_changes(seen).await;
-    }
-
-    /// Open a connection through the relay, and have whoever is at its other end
-    /// prove the computer's key.
-    async fn through(&self) -> Result<Stream, RelayFailed> {
-        let meeting = self.reach.through_relay(&self.key, |stream| self.tls.meet(Box::new(stream)));
-        tokio::select! {
-            biased;
-            met = meeting => Ok(met?),
-            () = self.clock.deadline(REACH_WINDOW) => {
-                self.reach.relay_unanswered();
-                Err(RelayFailed::Silent)
-            }
-        }
-    }
-
     /// Dial the addresses of `scope` together, and take the first that answers
-    /// as the computer, with its path and the network it was dialed on. One
+    /// as the computer, with its kind and the network it was dialed on. One
     /// that answers with another key is another computer, which has the address
     /// on this network. An address that the app finds meanwhile joins them, and
     /// another network starts them again.
-    ///
-    /// Where the computer has the relay on and the relay's wait is over, the
-    /// relay joins them after [`HEAD_START`], or as soon as each address has
-    /// failed, when it is the turn of this exchange. What the relay answers
-    /// holds no address back (`Relay.direct_never_held`).
-    async fn race(
-        &self,
-        scope: Scope,
-        turn: &mut Turn<'_>,
-    ) -> Result<(Stream, Path, u64), StorageError> {
+    async fn race(&self, scope: Scope) -> Result<(Stream, AddressKind, u64), StorageError> {
         let mut way = self.reach.follow();
-        let mut attempts = FuturesUnordered::<Attempt<'_>>::new();
-        let attempt = |kind: AddressKind, address: ComputerAddress| -> Attempt<'_> {
-            Box::pin(async move {
-                let met = async { Ok(self.tls.meet(self.dialer.dial(&address).await?).await?) };
-                let met = met.await;
-                (kind, met.map_err(|error: DialError| (address, error)))
-            })
+        let mut attempts = FuturesUnordered::new();
+        let attempt = |kind: AddressKind, address: ComputerAddress| async move {
+            let met = async { Ok(self.tls.meet(self.dialer.dial(&address).await?).await?) };
+            (kind, met.await.map_err(|error: DialError| (address, error)))
         };
-        let relayed = self.reach.has_relay()
-            && scope.has(Path::Relay)
-            && self.known().is_some_and(|known| known.has_relay());
         let known = || {
             let known = self.known().into_iter();
             let listed = known.flat_map(|list| {
                 let owned = |(kind, address): (_, &ComputerAddress)| (kind, address.clone());
                 list.addresses().map(owned).collect::<Vec<_>>()
             });
-            listed.filter(move |(kind, _)| scope.has((*kind).into())).collect::<Vec<_>>()
+            listed
+                .filter(move |(kind, _)| scope == Scope::Each || *kind == AddressKind::Local)
+                .collect::<Vec<_>>()
         };
         let mut failed = Vec::new();
         // A device that knows no address says nothing of its network.
@@ -447,19 +314,12 @@ impl Connections {
         let mut late = self.clock.deadline(REACH_WINDOW);
         let mut last = self.clock.deadline(FIND_WINDOW);
         let mut overdue = false;
-        // How long the addresses have the race for themselves, and the try of
-        // the relay.
-        let mut early = self.clock.deadline(HEAD_START);
-        let mut alone = true;
-        let mut through: Option<Through<'_>> = None;
         loop {
             let now = self.reach.joined();
             if joined != Some(now) {
                 attempts.clear();
-                through = None;
-                (joined, finds, overdue, alone) = (Some(now), 0, false, true);
+                (joined, finds, overdue) = (Some(now), 0, false);
                 late = self.clock.deadline(REACH_WINDOW);
-                early = self.clock.deadline(HEAD_START);
                 for (kind, address) in known() {
                     attempts.push(attempt(kind, address));
                 }
@@ -469,64 +329,19 @@ impl Connections {
                 attempts.push(attempt(AddressKind::Local, address));
             }
             let waits = scope == Scope::Each && self.reach.waits_for_finds();
-            // The relay's wait, once the relay is to be tried. While a call
-            // waits for the app's search, the relay is tried again after each.
-            let wanted = relayed && through.is_none() && (!overdue || waits);
-            let wanted = wanted && (!alone || attempts.is_empty());
-            let held = self.reach.relay_held().filter(|_| wanted);
-            let ready = wanted && held.is_none();
-            let over = overdue || (attempts.is_empty() && through.is_none() && !ready);
-            if over && !waits {
-                if through.is_some() {
-                    self.reach.relay_unanswered();
-                }
+            if (attempts.is_empty() || overdue) && !waits {
                 break;
             }
-            let again = async {
-                match held {
-                    Some(held) => self.clock.deadline(held).await,
-                    None => std::future::pending().await,
-                }
-            };
-            let trying = async {
-                match &mut through {
-                    Some(through) => through.await,
-                    None => std::future::pending().await,
-                }
-            };
             tokio::select! {
                 biased;
-                Some((kind, tried)) = attempts.next() => match tried {
-                    Ok(stream) => return Ok((stream, kind.into(), now)),
+                Some((kind, met)) = attempts.next() => match met {
+                    Ok(stream) => return Ok((stream, kind, now)),
                     Err((address, error)) => {
                         network |= shows_network(&error);
                         failed.push(format!("{address}: {error}"));
                     }
                 },
-                tried = trying => {
-                    through = None;
-                    match tried {
-                        Ok(stream) => return Ok((stream, Path::Relay, now)),
-                        Err(error) => {
-                            // A relay that answers shows that the device has a
-                            // network.
-                            network |= !matches!(
-                                error,
-                                RelayFailed::NotThrough(NotThrough::Unreachable(_))
-                            );
-                            failed.push(format!("through the relay: {error}"));
-                        }
-                    }
-                }
                 () = way.changed() => {}
-                () = &mut early, if alone => alone = false,
-                () = again => {}
-                () = turn.come(), if ready => {
-                    // Another exchange may have tried the relay meanwhile.
-                    if self.reach.relay_held().is_none() {
-                        through = Some(Box::pin(self.through()));
-                    }
-                }
                 () = &mut late, if !overdue => {
                     overdue = true;
                     if !attempts.is_empty() {
@@ -566,7 +381,7 @@ impl Connections {
         let later = self.known().is_none_or(|known| list.replaces(&known));
         if later {
             *lock_unpoisoned(&self.known) = Some(list);
-            self.reach.try_better();
+            self.reach.try_local();
         }
         Ok(())
     }
@@ -577,41 +392,18 @@ impl Connections {
         self.kept.notify_one();
     }
 
-    /// An open connection that is still in use from earlier, or a new one. While
-    /// the relay carries the device's connection, its exchanges take turns.
+    /// An open connection that is still in use from earlier, or a new one.
     pub(super) async fn lease(&self) -> Result<Lease<'_>, StorageError> {
         let place = self.places.acquire().await.expect("the places are never closed");
-        let mut turn = Turn::new(&self.turns);
-        let mut way = self.reach.follow();
-        let connection = loop {
-            if self.reach.route() == ComputerRoute::Relay && !turn.has_come() {
-                tokio::select! {
-                    biased;
-                    () = turn.come() => {}
-                    () = way.changed() => {}
-                }
-                continue;
-            }
-            if let Some(waited) = waiting(self) {
-                break waited;
-            }
-            let mine = turn.has_come();
-            let relayed = async {
-                while mine || self.reach.route() != ComputerRoute::Relay {
-                    way.changed().await;
-                }
-            };
-            tokio::select! {
-                biased;
-                // Another exchange's connection through the relay opened.
-                () = relayed => {}
-                opened = open(self, Scope::Each, &mut turn) => break opened?,
-            }
-        };
-        if connection.route.path() != Path::Relay {
-            turn = Turn::new(&self.turns);
+        let (waited, closed) = lock_unpoisoned(&self.idle).take(self.clock.elapsed(), &self.told);
+        if closed {
+            self.reach.try_local();
         }
-        Ok(Lease { connections: self, connection, _place: place, _turn: turn })
+        let connection = match waited {
+            Some(connection) => connection,
+            None => open(self, Scope::Each).await?,
+        };
+        Ok(Lease { connections: self, connection, _place: place })
     }
 
     /// Close each waiting connection that the computer closed, once it did,
@@ -620,7 +412,7 @@ impl Connections {
         loop {
             let watched = poll_fn(|context| {
                 if lock_unpoisoned(&self.idle).close_closed(&self.told, context) {
-                    self.reach.try_better();
+                    self.reach.try_local();
                 }
                 Poll::<()>::Pending
             });
@@ -649,7 +441,7 @@ impl Connections {
     /// path, so none of them is used again.
     fn lost(&self, error: io::Error) -> StorageError {
         lock_unpoisoned(&self.idle).close_each();
-        self.reach.try_better();
+        self.reach.try_local();
         cut(error)
     }
 
@@ -684,26 +476,12 @@ impl Connections {
     }
 }
 
-/// The connection that an earlier exchange left open.
-fn waiting(connections: &Connections) -> Option<Connection> {
-    let Connections { idle, clock, told, reach, .. } = connections;
-    let (waited, closed) = lock_unpoisoned(idle).take(clock.elapsed(), told);
-    if closed {
-        reach.try_better();
-    }
-    waited
-}
-
 /// Reach the computer at an address of `scope`, and tell it who connects. A
 /// stop that it answers with is this device's own, for what it says now of
 /// itself, and is recorded before the call returns.
-async fn open(
-    connections: &Connections,
-    scope: Scope,
-    turn: &mut Turn<'_>,
-) -> Result<Connection, StorageError> {
+async fn open(connections: &Connections, scope: Scope) -> Result<Connection, StorageError> {
     let Connections { introduction, reach, .. } = connections;
-    let (stream, path, joined) = connections.race(scope, turn).await?;
+    let (stream, kind, joined) = connections.race(scope).await?;
     let (mut incoming, mut outgoing) = frames(stream, &connections.clock);
     let hello = Hello {
         store: introduction.store(),
@@ -715,7 +493,7 @@ async fn open(
     match incoming.message(false).await.map_err(cut)? {
         Greeting::Welcome(list) => {
             connections.hear(list).await?;
-            let route = reach.opened(path, joined);
+            let route = reach.opened(kind, joined);
             Ok(Connection { incoming, outgoing, route })
         }
         Greeting::Refused(refusal) => {
@@ -728,47 +506,33 @@ async fn open(
 }
 
 /// Keep `connections` as the computer and the network change: notice each that
-/// closes while it waits, hear the address lists the computer tells, move to a
-/// better path, and vouch for the computer at the relay.
+/// closes while it waits, hear the address lists the computer tells, and move
+/// to a local address.
 pub(super) async fn tend(connections: Arc<Connections>) {
-    tokio::join!(
-        connections.watch_waiting(),
-        connections.hear_told(),
-        move_to_better(&connections),
-        connections.reach.vouch(&connections),
-    );
+    tokio::join!(connections.watch_waiting(), connections.hear_told(), move_to_local(&connections),);
 }
 
 /// While an external address carries the connections, try the local ones again
-/// for each new reason to, and while the relay does, each address, also once
-/// every [`DIRECT_AGAIN`]. One that answers waits for the next request, which
+/// for each new reason to. One that answers waits for the next request, which
 /// goes to it.
-async fn move_to_better(connections: &Connections) {
+async fn move_to_local(connections: &Connections) {
     let mut way = connections.reach.follow();
     let mut tried = None;
-    let mut again = connections.clock.deadline(DIRECT_AGAIN);
     loop {
         let reasons = connections.reach.reasons_to_move();
-        let Some((path, _)) = reasons.filter(|_| reasons != tried) else {
-            let relayed = matches!(reasons, Some((Path::Relay, _)));
-            tokio::select! {
-                biased;
-                () = way.changed() => {}
-                () = &mut again, if relayed => tried = None,
-            }
+        if reasons.is_none() || reasons == tried {
+            way.changed().await;
             continue;
-        };
+        }
         tried = reasons;
-        let mut turn = Turn::new(&connections.turns);
-        match open(connections, Scope::Better(path), &mut turn).await {
+        match open(connections, Scope::Local).await {
             Ok(connection) => {
-                tracing::debug!("a better path to the computer that keeps the store answers");
+                tracing::debug!("a local address of the computer that keeps the store answers");
                 connections.keep(connection);
             }
             Err(error) => {
-                tracing::debug!(%error, "no better path to the computer answers");
+                tracing::debug!(%error, "no local address of the computer answers");
             }
         }
-        again = connections.clock.deadline(DIRECT_AGAIN);
     }
 }

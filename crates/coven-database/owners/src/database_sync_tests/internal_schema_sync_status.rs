@@ -1,9 +1,7 @@
 use crate::test_support::{database_error, TestStore};
 use crate::test_utils::notes_tables;
 use coven_database_base::internal_schema::sync_status::{read as row, status};
-use coven_database_base::{
-    DbError, PassMove, RecordedLocation, RelayFacts, StoredLocation, SyncStatusRow, VouchFacts,
-};
+use coven_database_base::{DbError, PassMove, RecordedLocation, StoredLocation, SyncStatusRow};
 use coven_database_transactions::Migration;
 use std::time::{Duration, SystemTime};
 
@@ -104,76 +102,6 @@ async fn a_live_query_of_the_route_runs_again_as_it_changes() {
     db.close().await.unwrap();
     let db = open().await.unwrap();
     assert_eq!(db.subscribe::<_, DbError>(route()).next_inline().await.unwrap().unwrap(), None);
-    db.close().await.unwrap();
-}
-
-/// What the app's relay tells an installation reaches a live query as it changes,
-/// with the time where the relay told one (§20.2). Like the route, it belongs to
-/// the process.
-#[tokio::test]
-async fn a_live_query_of_the_relay_runs_again_as_it_changes() {
-    type Shown = (Option<String>, Option<String>, Option<i64>);
-    let relay = || {
-        let sql = "SELECT relay_serving,relay_limit,relay_until FROM coven_sync_status";
-        coven_database_base::CovenRead::new(sql, coven_database_base::unbound, |row| {
-            Ok::<Shown, sqlive::rusqlite::Error>((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
-        .one()
-    };
-    let store = TestStore::new();
-    let db =
-        store.builder(notes_tables(), crate::test_utils::notes_migrations()).open().await.unwrap();
-    let mut shown = db.subscribe::<_, DbError>(relay());
-    assert_eq!(shown.next_inline().await.unwrap().unwrap(), (None, None, None));
-    for (facts, expected) in [
-        (RelayFacts::Serving("open", None), (Some("open".into()), None, None)),
-        (
-            RelayFacts::Serving("over_limit", Some(9_000)),
-            (Some("over_limit".into()), None, Some(9_000)),
-        ),
-        (
-            RelayFacts::Limit("day_bytes", Some(9_000)),
-            (None, Some("day_bytes".into()), Some(9_000)),
-        ),
-        (
-            RelayFacts::Limit("too_many_devices", None),
-            (None, Some("too_many_devices".into()), None),
-        ),
-        (RelayFacts::Silent, (None, None, None)),
-    ] {
-        db.record_relay(facts);
-        assert_eq!(shown.next_inline().await.unwrap().unwrap(), expected);
-    }
-    db.close().await.unwrap();
-}
-
-/// How the device stands as the one that vouches at the relay reaches a live query
-/// as it changes, and belongs to the process like the relay's facts (§20.2).
-#[tokio::test]
-async fn a_live_query_of_the_vouch_runs_again_as_it_changes() {
-    type Shown = (Option<String>, Option<i64>, Option<i64>);
-    let vouch = || {
-        let sql = "SELECT relay_vouch,relay_vouch_until,relay_vouch_next FROM coven_sync_status";
-        coven_database_base::CovenRead::new(sql, coven_database_base::unbound, |row| {
-            Ok::<Shown, sqlive::rusqlite::Error>((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
-        .one()
-    };
-    let store = TestStore::new();
-    let db =
-        store.builder(notes_tables(), crate::test_utils::notes_migrations()).open().await.unwrap();
-    let mut shown = db.subscribe::<_, DbError>(vouch());
-    assert_eq!(shown.next_inline().await.unwrap().unwrap(), (None, None, None));
-    for (standing, until, next) in [
-        ("asking", None, None),
-        ("valid", Some(9_000), None),
-        ("unanswered", Some(9_000), Some(7_000)),
-        ("cannot_attest", None, None),
-    ] {
-        db.record_vouch(VouchFacts { standing, until, next });
-        let expected = (Some(standing.into()), until, next);
-        assert_eq!(shown.next_inline().await.unwrap().unwrap(), expected);
-    }
     db.close().await.unwrap();
 }
 

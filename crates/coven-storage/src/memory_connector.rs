@@ -4,16 +4,6 @@
 use super::*;
 
 impl MemoryStorage {
-    /// Set this connection's network availability without changing other devices.
-    pub fn set_online(&self, online: bool) {
-        self.provider.online.store(online, std::sync::atomic::Ordering::SeqCst);
-    }
-    /// Have a relay carry this connection's requests, or nothing but the
-    /// connection itself.
-    pub fn set_through_relay(&self, relayed: bool) {
-        self.provider.relayed.send_replace(relayed);
-    }
-
     /// Rename the store's folder as its owner would in Dropbox or OneDrive,
     /// without a request: the next folder label read answers `name`.
     pub async fn rename_folder(&self, name: &str) {

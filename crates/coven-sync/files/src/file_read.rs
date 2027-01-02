@@ -311,8 +311,9 @@ impl<M: FilesMode> FileStream<M> {
                     return file.owner.complete_read(&file.file, Err(refused), false).await;
                 }
                 if sequential && offset > 0 && offset + len < file.header.size() {
-                    let earlier = state.ahead.take();
-                    state.ahead = ahead::ReadAhead::after(earlier, file, offset + len);
+                    // The earlier one ends before the next begins.
+                    state.ahead = None;
+                    state.ahead = Some(ahead::ReadAhead::start(file, offset + len));
                 }
                 file.owner.complete_read(&file.file, Ok(bytes), whole.is_some()).await
             }

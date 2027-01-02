@@ -17,14 +17,14 @@ const SLOT: &str = r#"{"path":"5d0c8e2a-7b1f-4c3e-9a64-0f2d8b71c3e5/seq/41","siz
 fn each_message_keeps_its_text() {
     let signature = "17".repeat(64);
     let hello = format!(
-        r#"{{"store":"5d0c8e2a-7b1f-4c3e-9a64-0f2d8b71c3e5","statements":[{{"member":"a2f1c3d4-5b6e-4f70-8192-a3b4c5d6e7f8","device":4242,"signing":"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a","signature":"{signature}"}}],"code":{{"invite":"c0d1e2f3-a4b5-4c6d-8e7f-90a1b2c3d4e5","device":4242,"member":"a2f1c3d4-5b6e-4f70-8192-a3b4c5d6e7f8","expires_at":1800604800,"signature":"{signature}"}},"addresses":{{"number":3,"full":false,"name":"Living room Mac","external":"household.example.net:4710","local":[],"relay":false}}}}"#
+        r#"{{"store":"5d0c8e2a-7b1f-4c3e-9a64-0f2d8b71c3e5","statements":[{{"member":"a2f1c3d4-5b6e-4f70-8192-a3b4c5d6e7f8","device":4242,"signing":"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a","signature":"{signature}"}}],"code":{{"invite":"c0d1e2f3-a4b5-4c6d-8e7f-90a1b2c3d4e5","device":4242,"member":"a2f1c3d4-5b6e-4f70-8192-a3b4c5d6e7f8","expires_at":1800604800,"signature":"{signature}"}},"addresses":{{"number":3,"full":false,"name":"Living room Mac","external":"household.example.net:4710","local":[]}}}}"#
     );
     keeps::<Hello>(&[
         &hello,
         r#"{"store":"5d0c8e2a-7b1f-4c3e-9a64-0f2d8b71c3e5","statements":[],"code":null,"addresses":null}"#,
     ]);
     keeps::<Greeting>(&[
-        r#"{"Welcome":{"number":3,"full":true,"name":"Living room Mac","external":"household.example.net:4710","local":["192.168.1.20:4710","[fd00::20]:4710"],"relay":false}}"#,
+        r#"{"Welcome":{"number":3,"full":true,"name":"Living room Mac","external":"household.example.net:4710","local":["192.168.1.20:4710","[fd00::20]:4710"]}}"#,
         r#"{"Refused":{"Stopped":{"kind":"DeviceRemoved","slot":60}}}"#,
         r#"{"Refused":{"Stopped":{"kind":"MemberRemoved","slot":60}}}"#,
         r#"{"Refused":{"Stopped":{"kind":"DeviceReplaced","slot":60}}}"#,
@@ -48,10 +48,9 @@ fn each_message_keeps_its_text() {
         &format!(r#"{{"FinishUpload":{upload}}}"#),
         r#"{"DeviceUploads":{"device":4242}}"#,
         r#"{"EndUpload":{"device":4242,"id":"6b7d1c52-94ab-4f0e-8d3c-2a1e5f708192"}}"#,
-        &format!(r#"{{"GivePhone":{{"phone":"{}"}}}}"#, "17".repeat(32)),
     ]);
     keeps::<Reply>(&[
-        r#"{"Told":{"number":4,"full":true,"name":"Living room Mac","external":null,"local":["192.168.1.21:4710"],"relay":false}}"#,
+        r#"{"Told":{"number":4,"full":true,"name":"Living room Mac","external":null,"local":["192.168.1.21:4710"]}}"#,
         r#"{"Refused":"InviteEnded"}"#,
         r#"{"Refused":"NotAllowed"}"#,
         r#"{"Failed":"AlreadyExists"}"#,
@@ -72,8 +71,6 @@ fn each_message_keeps_its_text() {
         &format!(r#"{{"Listed":{{"objects":[{SLOT}],"more":true}}}}"#),
         r#"{"Resumed":{"published":false}}"#,
         r#"{"Uploads":["6b7d1c52-94ab-4f0e-8d3c-2a1e5f708192"]}"#,
-        r#"{"PhoneKept":{"listed":true}}"#,
-        r#"{"PhoneKept":{"listed":null}}"#,
         r#""Done""#,
     ]);
 }

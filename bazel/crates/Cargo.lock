@@ -521,7 +521,6 @@ dependencies = [
  "ctutils",
  "curve25519-dalek",
  "curve25519-dalek-derive",
- "data-encoding",
  "deranged",
  "digest 0.10.7",
  "digest 0.11.3",
@@ -543,7 +542,6 @@ dependencies = [
  "futures-io",
  "futures-lite",
  "futures-macro",
- "futures-sink",
  "futures-task",
  "futures-util",
  "generic-array",
@@ -638,7 +636,6 @@ dependencies = [
  "ppv-lite86",
  "proc-macro2",
  "quote",
- "rand 0.10.3",
  "rand 0.8.8",
  "rand_chacha",
  "rand_core 0.10.1",
@@ -703,7 +700,6 @@ dependencies = [
  "tokio",
  "tokio-macros",
  "tokio-rustls",
- "tokio-tungstenite",
  "toml",
  "toml_datetime",
  "toml_parser",
@@ -717,7 +713,6 @@ dependencies = [
  "tracing-core",
  "tracing-subscriber",
  "try-lock",
- "tungstenite",
  "typenum",
  "unicode-ident",
  "universal-hash",
@@ -832,12 +827,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
-
-[[package]]
-name = "data-encoding"
-version = "2.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "759826d540d3707afbe81a6bf65c19d99a57c83859d0b79679db04f0513c2a92"
 
 [[package]]
 name = "deranged"
@@ -1020,12 +1009,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "futures-sink"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d"
-
-[[package]]
 name = "futures-task"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1039,7 +1022,6 @@ checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
  "futures-core",
  "futures-macro",
- "futures-sink",
  "futures-task",
  "pin-project-lite",
  "slab",
@@ -2819,18 +2801,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tokio-tungstenite"
-version = "0.30.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
-dependencies = [
- "futures-util",
- "log",
- "tokio",
- "tungstenite",
-]
-
-[[package]]
 name = "toml"
 version = "1.1.6+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2967,22 +2937,6 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
-
-[[package]]
-name = "tungstenite"
-version = "0.30.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
-dependencies = [
- "bytes",
- "data-encoding",
- "http",
- "httparse",
- "log",
- "rand 0.10.3",
- "sha1",
- "thiserror 2.0.21",
-]
 
 [[package]]
 name = "typenum"

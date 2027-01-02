@@ -2382,12 +2382,6 @@ names, reads forward to the end of the sequence, and judges again.
   it isn't admitted. The approving device lands the admission before it changes
   the path, so a computer that reads the path first and history second reads the
   admission too.
-- `relayed_as_socket`: a stream that a relay opened gets the answers that a
-  direct connection gets, at each moment. The relay adds no judgement of its own.
-- `silent_ends`, `presented_outlasts_window`: a stream that presents nothing ends
-  at its window, so a stranger who knows the computer's key takes no place for
-  long. One that presented its statement in time doesn't end by its age, so a
-  pairing waits for a person's approval through the relay too.
 - `replacing_device_keeps_its_way_in`: a device that replaced its member's pair
   and lost the reply is told that its old pair is replaced, which records no
   stop, and the new pair, which it kept, is let in.
@@ -2405,45 +2399,9 @@ Two counterexamples show why the rules are as they are:
 - `stopped_for_open_claim_is_false`: ending an operation with an open claim as
   one of which nothing landed is false when the claim landed in an unread slot.
 
-[`RelayAgreement`](sequence/CovenSequence/RelayAgreement.lean) models the agreement
-of that computer to the phones that vouch for it at a relay, for one phone's key:
-the devices that gave the key, whether the relay's last list has it, whether the
-computer agreed to it since, and the messages on their way to the relay. `In` says
-that a device is registered and not gone for good, or that one registered in its
-place is in.
-
-- `reset_keeps_place`, `stopped_is_out`: a phone that resets itself stays in. A
-  device that is gone for good, with none registered in its place, is out.
-- `agrees_for_a_device_in`, `withdraws_for_none_in`: the computer agrees to a key
-  that a device gave which is in, and withdraws no agreement to such a key.
-- `given_again_keeps`: a phone that is in and gives its key again after a damaged file
-  keeps its vouch. `forget_keeps_in`: the file may drop a device that is out.
-- `next_list_withdraws`: from each state, however the history came there, and with a
-  damaged file too, the computer's answer to the relay's next list ends the vouch of
-  a key with no device in, once the relay has acted on it.
-- `last_agreement_stands`: a withdrawal that is on its way ends no agreement after
-  it, so a phone that left and paired again vouches at once.
-- `standing_vouch_not_denied`: the computer tells no phone that its vouch is over while
-  the vouch stands, or while the agreement to it is on its way. `Timely` leaves out one
-  case: a vouch that reaches its end between a list that has it and the relay's receipt
-  of an agreement to another one. The phone then asks once more.
-- `ended_vouch_denied`: once a list had a vouch and a later one hasn't, the phone hears
-  that it is over.
-- `marked_phone_finds_computer`: a phone that hears of the relay in the address list gets
-  the answer to its key once the relay's list reached the computer, unless a try to
-  connect ended or took too long. `late_answer_goes_out`: no answer waits for good.
-  `mark_first_finds_nobody`: if the list had the mark before the try began, the phone
-  would find nobody at the relay. `closing_list_finds_nobody`: so it would if the person
-  turned the relay off and on again, and the computer answered by the list of the
-  connection that is still closing.
-
-How long a withdrawal waits for the phone to hear its stop, and that it goes out
-again after the relay failed, is tested against the Rust
-(`relay::agreements::tests`).
-
-The model of the computer's answers takes as given that the signature of a statement
-was checked, that the connection proved its access key, and that no two members register one device id.
-Of a connection it has its age and when its statement came: that the computer judges each open connection again when
+The model takes as given that the signature of a statement was checked, that the
+connection proved its access key, and that no two members register one device id.
+It has no connections: that the computer judges each open connection again when
 its slots change is tested against the Rust.
 
 ## Which announcements a device keeps

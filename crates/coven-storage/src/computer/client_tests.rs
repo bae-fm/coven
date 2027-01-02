@@ -56,7 +56,7 @@ async fn unreached_says(dialed: &[Dialed], expected: StorageFailure) {
     let local: Vec<ComputerAddress> =
         (0..dialed.len()).map(|at| format!("{}:4710", host(at)).parse().unwrap()).collect();
     let list = (!local.is_empty())
-        .then(|| AddressList::of_computer(1, "Ana's Mac".into(), None, local, false).unwrap());
+        .then(|| AddressList::of_computer(1, "Ana's Mac".into(), None, local).unwrap());
     let dialer: HashMap<_, _> =
         dialed.iter().enumerate().map(|(at, dialed)| (host(at), *dialed)).collect();
     let client = ComputerClient::new(

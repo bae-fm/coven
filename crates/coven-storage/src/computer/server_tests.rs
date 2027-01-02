@@ -13,7 +13,6 @@ use coven_crypto::{AccessKeys, AccessStatement, CodeStatement, MemberKeys};
 use coven_format::invite_end::InviteEnd;
 use coven_format::value::StorageTime;
 use coven_foundation::clock::{within, FixedClock};
-use coven_foundation::counted::Count;
 use coven_foundation::files::{
     files_under, FileBudget, StoreDirAccess, StoreDirectories, StoreLock,
 };
@@ -21,11 +20,10 @@ use coven_foundation::id_source::{DeviceId, InviteId, MemberId, ObjectId, UuidId
 use coven_foundation::task::HeardBugs;
 use std::num::NonZeroU64;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::UNIX_EPOCH;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
-use tokio::net::TcpStream;
 
 const ANA: MemberId = MemberId(uuid::Uuid::from_u128(1));
 const INVITE: InviteId = InviteId(uuid::Uuid::from_u128(7));
@@ -52,8 +50,6 @@ struct Rule {
     reads: watch::Sender<u64>,
     code: Mutex<CodeStanding>,
     changes: watch::Sender<u64>,
-    /// The device is let in, and history has yet to register it.
-    unregistered: AtomicBool,
 }
 
 impl Rule {
@@ -79,11 +75,6 @@ impl ComputerAccess for Rule {
     fn allows(&self, _device: DeviceId, _change: ObjectChange, path: &ObjectPath) -> bool {
         let asked = path.join_request_device().map(|(device, _)| device);
         path.device().or(asked) != Some(DeviceId(99))
-    }
-    fn is_in(&self, _device: DeviceId) -> bool {
-        // The test's device is the one there is, whichever pair signs.
-        !self.unregistered.load(Ordering::SeqCst)
-            && lock_unpoisoned(&self.standing).values().any(|known| *known == Standing::Inside)
     }
     fn ends_uploads(&self, device: DeviceId, uploader: DeviceId) -> bool {
         device == uploader
@@ -156,10 +147,6 @@ struct Mac {
     keys: ComputerKeys,
     rule: Arc<Rule>,
     bugs: Arc<HeardBugs>,
-    /// Each report that ends the store's waits.
-    reports: Arc<Count>,
-    /// How the Mac stands with the relay, as it is shown.
-    relayed: Arc<watch::Sender<Option<RelayStatus>>>,
     lock: StoreLock,
     temp: tempfile::TempDir,
 }
@@ -182,26 +169,14 @@ impl Mac {
                 reads: watch::channel(0).0,
                 code: Mutex::new(CodeStanding::Made),
                 changes: watch::channel(0).0,
-                unregistered: AtomicBool::new(false),
             }),
             bugs,
-            reports: Arc::new(Count::new()),
-            relayed: Arc::new(watch::channel(None).0),
             lock,
             temp,
         }
     }
 
     async fn serve_as(&self, options: ServingOptions) -> Result<ComputerServer, NotServing> {
-        self.serve_through(options, None).await
-    }
-
-    /// Serve with the relay that the app names, if it names one.
-    async fn serve_through(
-        &self,
-        options: ServingOptions,
-        relay: Option<Relay>,
-    ) -> Result<ComputerServer, NotServing> {
         ComputerServer::start(
             STORE_ID,
             self.keys.clone(),
@@ -209,12 +184,6 @@ impl Mac {
             self.rule.clone(),
             options,
             None,
-            relay.map(|relay| {
-                let shown = self.relayed.clone();
-                ServedRelay::new(relay, self.reports.watch(), move |status| {
-                    shown.send_replace(Some(status));
-                })
-            }),
             self.clock.clone(),
             Arc::new(UuidIds),
             self.bugs.clone(),
@@ -324,7 +293,6 @@ fn options() -> ServingOptions {
         local: vec![ADDRESS.parse().unwrap()],
         external: None,
         name: "Ana's Mac".into(),
-        relay: false,
     }
 }
 
@@ -363,7 +331,7 @@ impl Pipe {
         let (device, computer) = tokio::io::duplex(self.unread);
         let served = self.served.clone();
         drop(tokio::spawn(async move {
-            if let Some(connection) = Connection::greeted(served, computer, Via::Socket).await? {
+            if let Some(connection) = Connection::greeted(served, computer).await? {
                 connection.serve().await?;
             }
             Ok::<_, io::Error>(())
@@ -951,7 +919,3 @@ async fn an_ended_code_creates_no_request_and_still_reads_its_outcome() {
 
 #[path = "server_tests/reaching.rs"]
 mod reaching;
-#[path = "server_tests/relayed.rs"]
-mod relayed;
-#[path = "server_tests/vouching.rs"]
-mod vouching;

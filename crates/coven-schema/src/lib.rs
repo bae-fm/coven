@@ -116,9 +116,6 @@ mod published_schema;
 #[path = "raise_capture_schema.rs"]
 mod raise_capture_schema;
 #[macro_use]
-#[path = "relay_vouch_schema.rs"]
-mod relay_vouch_schema;
-#[macro_use]
 #[path = "reload_gate_schema.rs"]
 mod reload_gate_schema;
 #[macro_use]
@@ -227,7 +224,6 @@ macro_rules! coven_tables {
         coven_cache_tables!($visit);
         coven_local_bytes_tables!($visit);
         coven_keeping_tables!($visit);
-        coven_relay_vouch_tables!($visit);
         coven_provider_access_tables!($visit);
         coven_operations_tables!($visit);
         coven_object_removals_tables!($visit);

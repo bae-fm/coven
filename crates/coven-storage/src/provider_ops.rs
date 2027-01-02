@@ -18,15 +18,6 @@ pub trait ProviderOps: Send + Sync {
     fn read_part_size(&self) -> Option<std::num::NonZeroU64> {
         None
     }
-    /// Whether a relay carries the requests now
-    /// ([`crate::Storage::through_relay`]).
-    fn through_relay(&self) -> bool {
-        false
-    }
-    /// Resolves once [`Self::through_relay`] answers other than `seen`.
-    async fn relay_changes(&self, _seen: bool) {
-        std::future::pending().await
-    }
     /// Create D10's location marker at the location's root with the
     /// provider's create-once request. Only first setup at a location that
     /// holds one store calls this operation. Anything it stages sits in

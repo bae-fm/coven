@@ -68,10 +68,10 @@ impl CovenHandle {
         RetryEffect::follow(&self.database)
     }
     /// Run idle passes at most `interval` apart, instead of every 30
-    /// seconds, or 5 minutes through a relay, until the returned guard drops,
-    /// such as while a screen waits for another device. With several guards
-    /// held, the shortest interval wins; once the last drops, idle passes
-    /// return to the usual interval. The next idle pass comes `interval` after the last pass
+    /// seconds, until the returned guard drops, such as while a screen
+    /// waits for another device. With several guards held, the shortest
+    /// interval wins; once the last drops, idle passes return to every 30
+    /// seconds. The next idle pass comes `interval` after the last pass
     /// ended, so one that is already due runs at once. Connection backoff
     /// and provider cooldowns still hold every pass. The request outlives
     /// stopping and starting sync, and does nothing while sync is stopped.

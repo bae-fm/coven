@@ -5,10 +5,9 @@ use super::*;
 use crate::error::ServingError;
 use crate::PendingReason;
 use coven_crypto::{AccessStatement, CodeStatement};
-use coven_database::RelayFacts;
 use coven_storage::{
     AddressList, CodeStanding, ComputerAccess, ComputerServer, HistoryRead, ObjectChange,
-    OwnComputerAccess, RelayServing, ServedRelay, Serving, ServingOptions, Standing,
+    OwnComputerAccess, Serving, ServingOptions, Standing,
 };
 use std::sync::Weak;
 
@@ -48,10 +47,6 @@ impl ComputerAccess for KeptAccess {
     fn allows(&self, device: DeviceId, change: ObjectChange, path: &ObjectPath) -> bool {
         let (history, first) = self.applied.read();
         history.device_changes(device, change, path, first)
-    }
-
-    fn is_in(&self, device: DeviceId) -> bool {
-        self.applied.read().0.keeps_place(device)
     }
 
     fn ends_uploads(&self, device: DeviceId, uploader: DeviceId) -> bool {
@@ -125,7 +120,7 @@ impl StorageConnections {
             else {
                 return Err(ServingError::NotKeeping);
             };
-            options.check(owner.relay.as_ref())?;
+            options.check()?;
             let known = owner.saved_addresses(&keys);
             let telling = lock_unpoisoned(&owner.serving)
                 .as_ref()
@@ -147,14 +142,6 @@ impl StorageConnections {
                 Arc::new(access),
                 options,
                 known,
-                owner.relay.clone().map(|relay| {
-                    let database = owner.database.clone();
-                    ServedRelay::new(relay, owner.waits.network_reports(), move |status| {
-                        let until = status.until.map(computer::millis);
-                        let serving = RelayFacts::Serving(status.serving.name(), until);
-                        database.record_relay(serving);
-                    })
-                }),
                 owner.clock.clone(),
                 owner.ids.clone(),
                 owner.database.bugs().clone(),
@@ -166,14 +153,10 @@ impl StorageConnections {
             };
             // A call that fails leaves the store unserved.
             if let Err(error) = kept {
-                owner.ended(server).await;
+                server.stop().await;
                 return Err(error);
             }
             *lock_unpoisoned(&owner.serving) = Some(server);
-            if owner.relay.is_none() {
-                let off = RelayServing::Off.name();
-                owner.database.record_relay(RelayFacts::Serving(off, None));
-            }
             owner.serving().ok_or(ServingError::Ended)
         })
         .await
@@ -212,14 +195,8 @@ impl StorageConnections {
     pub(super) async fn end_serving(&self) {
         let server = lock_unpoisoned(&self.serving).take();
         if let Some(server) = server {
-            self.ended(server).await;
+            server.stop().await;
         }
-    }
-
-    /// End `server`, and with it what the store shows of the relay.
-    async fn ended(&self, server: ComputerServer) {
-        server.stop().await;
-        self.database.record_relay(RelayFacts::Silent);
     }
 
     /// How this computer serves the store now, or `None` while it doesn't.

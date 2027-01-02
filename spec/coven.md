@@ -364,9 +364,6 @@ Appendix G lists them.
   her saved restore code. Her rows and her unsent writes stay on the phone, and
   the computer learns no key by it. A computer that deleted the storage would
   cost Carol as much, and no design stops that.
-- **A relay can refuse, and learns what Appendix D.7 lists.** It passes the bytes
-  between a device and the computer that keeps the store (§20.2). It can't read
-  them, and a byte that it changes ends the connection.
 - **A person keeps their restore code private,** on paper or shown on a screen
   (§13.1). Anyone who sees it can open the store, given storage access, while its
   keys are current. Whoever holds that current key pair *is* that member to
@@ -2049,21 +2046,13 @@ can have changed.
 - **Idle passes** run every 30 seconds, subject to the provider's cooldown and the
   connection backoff. App work that arrives during a pass leaves a wake for the
   next one.
-- **Through a relay they run every 5 minutes.** A relay (§20.2) sleeps while it
-  has nothing to pass, and costs its owner money for the time that it is awake. So
-  while the relay alone carries Ben's connection to Ana's computer, his idle
-  passes are 5 minutes apart. With the first connection to an address of the
-  computer they come every 30 seconds again, counted from the last pass. Ben's own
-  write, his retry, a change of his network and the app coming to the front start
-  a pass at once, as on each other path.
 - **An app can ask for idle passes more often** while a screen waits on another
   device. Ana's laptop shows a pairing code for her new phone (§13.2); until
   the sheet closes, it asks for a pass every 5 seconds, so it sees the phone's
   request, and once she approves the phone's registration, within seconds
   instead of up to half a minute later. The request lasts while the app holds
-  it, through a relay too, since such a screen shows for a short time. With
-  several held, the shortest interval wins, and once the last ends, idle passes
-  return to every 30 seconds, or 5 minutes. A quiet pass is two requests, so a
+  it; with several held, the shortest interval wins, and once the last ends,
+  idle passes return to every 30 seconds. A quiet pass is two requests, so a
   5-second interval costs about 24 requests a minute, only while it is held.
   The cooldown and the backoff still hold every pass
   ([api.md E5](api.md#e5-storage-and-sync)).
@@ -2094,9 +2083,6 @@ same network answers within milliseconds and one across the world within a
 second or two, so after 15 seconds the phone stops waiting. The request fails with
 `ComputerNotReached`, and the state says that the computer isn't reached
 (§19.1). An address where another computer answers counts as one that didn't.
-Where Ana has a relay on, the phone also asks the relay for the computer within
-the same 15 seconds (§20.2), and an answer of the relay that leads to no computer
-counts as an address that didn't answer.
 
 The phone may have no network itself. Its system then says so for each address
 with an IP address in it, and finds no IP address for a name such as
@@ -2104,8 +2090,7 @@ with an IP address in it, and finds no IP address for a name such as
 its name server may be what the phone doesn't reach. So the failure is
 `Network`, and the state is offline, unless at least one address shows a
 network: by a refusal, by silence for the 15 seconds, or by another computer's
-answer. An answer of the relay shows a network too. Both failures retry on the
-schedule below.
+answer. Both failures retry on the schedule below.
 
 **When the computer is back.** Ana's computer wakes up. Nothing changes on Ben's
 phone, whose wait between two tries has grown to five minutes, and the computer
@@ -6538,10 +6523,8 @@ account, so no join needs anything from the person to resume.
 A computer that keeps the store tells its address list while Dan waits (§20.2),
 and the code has the list of the day when Ana made the invite. So the join
 records each later list in the unfinished store's settings, and connects with the
-recorded one when it resumes. The list says whether the relay is on, so Dan's
-phone also waits for Ana through the relay (§20.2). A restore, a pairing and a
-reset record none: they take minutes, and begin again from the list that they
-were given.
+recorded one when it resumes. A restore, a pairing and a reset record none: they
+take minutes, and begin again from the addresses that they were given.
 
 The kept sign-in refreshes where it is kept. When Dropbox rejects Dan's token
 while he waits, its one refresh is committed to the keychain before any request
@@ -7368,10 +7351,6 @@ that says which devices are gone for good (§14.1), and answers one of five thin
 | the keys are old, with the slot | the member's keys were replaced since, and the device signed with no newer pair | stops for good with `MemberKeysReplaced`. One that keeps a pair of its own replacement signs with that pair too, and is in (§12.3) |
 | not admitted, with whether the invite ended | no slot binds the pair to the member | waits while the invite is open; its join ends once the invite has ended (§13.2) |
 | can't tell now | the computer can't read history forward, as while its disk fails or at a slot that it can't apply | tries again later (§6.7) |
-
-A device that comes through a relay gets the same answers
-([`relayed_as_socket`](proofs/sequence/CovenSequence/ComputerAccess.lean)): the
-relay carries the statement and judges nothing (§20.2).
 
 A device is in before it registers: Ana's restored laptop has her current pair,
 and has to read history before it can register (§13.1). An old restore code gets
@@ -10713,19 +10692,6 @@ keeps the place until it ends.
 - **While a file is read in order,** coven fetches chunks ahead of the reader, so
   playback doesn't wait on the network. Seeking costs only the chunks under the
   new position.
-  - On a direct path, each read that follows on from the last has the next 1 MiB
-    fetched.
-  - *Through a relay* (§20.2) 1 MiB at a time would keep the relay awake to the
-    end of a song: 1 MiB is about 9 seconds of a CD's FLAC. So there coven fetches
-    the next 16 MiB in one *run*, and the relay then sleeps until the reader has
-    less than 2 MiB fetched ahead of it. The reads that follow on neither end a
-    run nor begin it again. A read elsewhere in the file ends the run, and so does
-    closing the file.
-  - A run asks for 1 MiB after another, so the device's other requests take their
-    turns between them. A run that fails ends there, and the next read that
-    follows on begins another.
-  - A device that moves to another path in the middle of a song goes on by the
-    rule of that path from its next read.
 - **Offline,** reading a range whose chunks aren't cached returns the storage
   network failure and its native cause, for the app to show or log. Pinning a file
   ahead of time (§17.8) is how it becomes available offline.
@@ -13505,9 +13471,7 @@ The state is one of, in the order an app lists them:
   off, the app there is closed or doesn't serve the store, or no address leads
   to it from here. It is a state apart from offline because someone can act on
   it: Ben wakes the computer, where on a train he can only wait. It says what is
-  unsent, as removed does. When the relay refused this device for a limit of the
-  household's, `coven_sync_status` has that limit beside the state (§20.2), so
-  Ben's app can say that the day's use of the relay is over, and until when.
+  unsent, as removed does.
 - **Signed out:** a location is recorded but this device holds no credentials
   for it, or storage refused them (`Authentication`). It names the provider.
   It is never "not synced": the location is still there to sign in to.
@@ -13661,8 +13625,8 @@ process: the store's database stores them. The rest describe the sync that the
 handle runs now, which the handle stores in memory and which ends with its
 process: whether storage is set up there, with the location and its labels
 (§20.2), what the running pass moved last, whether a worker's panic halted
-sync, how this device reaches the computer that keeps the store, and what the
-relay said last. Opening puts the location before the handle exists, so the state is ready
+sync, and how this device reaches the computer that keeps the store. Opening
+puts the location before the handle exists, so the state is ready
 the moment the store opens and no app shows a placeholder. The loop records the
 rest in the step that changes it: that the pass moved a slot, as it first does,
 and how the pass ended, as it ends. A step that changes both kinds of fact
@@ -13889,13 +13853,6 @@ None of the evidence above exists: the newer slots went back with the folder.
 Coven doesn't detect this, and the household's other devices, which applied the
 newer slots, can't put them back. It is lost storage (§3), and a store whose
 storage has to outlast the computer needs a cloud provider.
-
-**Two computers with one key.** Ana copies her computer's disk to a new machine,
-keychain included, and both run. Each serves a folder of its own under the one
-key, and coven can't tell the devices which is the store. The relay (§20.2) keeps
-the one that connected last and ends the other's connection, so the other's
-`relay_serving` is `replaced`, and its app can tell Ana that a second computer has
-this one's key. That computer tries the relay again after 10 minutes.
 
 **The copy records its stop.** A copy stopped on the evidence above writes one
 row, `_coven_device_id_in_use`, naming the slot that showed the other copy, in
@@ -14496,7 +14453,7 @@ to and no folder to choose. Setup makes an Ed25519 key pair for the store:
 **Serving the store.** On that computer coven reads and writes the folder
 itself, with no connection. The other devices reach the folder while the app
 there serves the store. Ana turns that on in her app, which calls
-`start_serving` with four things ([api.md E5](api.md#e5-storage-and-sync)):
+`start_serving` with three things ([api.md E5](api.md#e5-storage-and-sync)):
 
 - *where to listen:* an address and a port of this computer, such as
   `0.0.0.0:4710`;
@@ -14507,20 +14464,18 @@ there serves the store. Ana turns that on in her app, which calls
   with a port where it differs from the one the computer listens on, as behind a
   router that forwards another port. Only Ana or her app knows them. There is at
   least one address: a device that heard of none would have no way back;
-- *the name* she calls the computer: "Living room Mac";
-- *whether the relay is on*, through which devices reach the computer where none
-  of its addresses answers (below).
+- *the name* she calls the computer: "Living room Mac".
 
 The app calls `start_serving` again when one of them changes, and the service
 goes on.
 
 **The address list** is the computer's name with its addresses, and has a
 number that rises with each change. It has the first 16 local addresses that the
-app gives, the external one, and a mark that says whether the relay is on. Coven
-saves it in the store's `storage` folder (Appendix E.13) before it tells anyone,
-so a restart, a reset and a restore in place go on from the same number. It
-records the list in the store's settings too, and the codes it makes from then on
-carry it. The name is part of the list: it changes and travels in the same way.
+app gives, and the external one. Coven saves it in the store's `storage`
+folder (Appendix E.13) before it tells anyone, so a restart, a reset and a restore
+in place go on from the same number. It records the list in the store's settings
+too, and the codes it makes from then on carry it. The name is part of the list:
+it changes and travels in the same way.
 
 Ben's phone has two connections to Ana's computer as her router gives it another
 address. List 8, with the new address, comes over one of them, and then list 7
@@ -14635,10 +14590,9 @@ the connection they have, which then closes. When the phone's network changes,
 it uses none of its earlier connections for a new request: the path they took
 may be gone, and a request on it would wait for the 60 seconds of §6.7.
 
-The app reads which *kind of address* carries the connection: `local`,
-`external`, `relay` (below) or `none` ([api.md E4](api.md#e4-reading)). So it can
-say "At home with Living room Mac". There is no kind on the computer itself, nor
-with another provider.
+The app reads which *kind of address* carries the connection: `local`, `external`
+or `none` ([api.md E4](api.md#e4-reading)). So it can say "At home with Living
+room Mac". There is no kind on the computer itself, nor with another provider.
 
 **Finding the computer.** Ana prints a pairing code, her router restarts, and the
 computer has another address than the code says. On its own network the computer
@@ -14676,226 +14630,6 @@ counts a found address as a local one.
   can resume the join (§13.2). A pairing has kept nothing, and the person scans
   a new code.
 
-**Through a relay.** Ben's phone is at his office, and Ana's router lets nobody
-in from outside. The phone knows addresses of the computer, and none answers. Her
-app and his can name a *relay*: a server to which both can connect, and which
-passes bytes between them. Coven has no relay of its own and names none. Without
-a relay from the app, coven asks nobody for one
-([api.md E1](api.md#e1-opening)).
-
-Ana turns the relay on in her app. Her computer then connects to the relay and
-stays connected. Ben's phone connects to the relay too and asks for the computer
-by its public key. The relay joins the two with a *stream*, and the phone and the
-computer speak over it as they do over a connection of their own. There are two
-layers of TLS:
-
-- *the outer one* is between each side and the relay. Coven checks the relay's
-  certificate for the name that the app gave, as it checks the certificate of each
-  provider (F.1);
-- *the inner one* is between the phone and the computer, from end to end. It is the
-  TLS of a direct connection: the phone accepts the one key that the store's
-  location names. So the relay can't read what it passes, and a byte that it
-  changes ends the connection.
-
-The relay proves nothing about either side. Whoever knows the computer's key can
-open a stream to it, and the computer judges each stream as it judges a direct
-connection
-([`relayed_as_socket`](proofs/sequence/CovenSequence/ComputerAccess.lean)).
-Appendix D.7 says what the relay sees, and [format.md D16](format.md#d16-the-relay)
-has the messages.
-
-*When a phone uses the relay.* The address list has a mark that says that Ana has
-the relay on. The mark names no relay. Turning the relay on or off is a change of
-the list, so it gives the list a new number, and the devices, the new codes and the
-saved restore codes have it. A phone asks the relay for the computer while the
-mark is up in the list that it has, or in the code that it restores, pairs or
-joins from. So the relay hears nothing of a household that left the relay off. A
-phone that was away when Ana turned it on learns of it on its next direct
-connection. A phone whose app names no relay reads the list and ignores the mark.
-
-When Ana turns the relay off, each phone that is connected through it hears the new
-list there, and then the computer ends that connection. After 5 seconds at most the
-computer leaves the relay. A phone in the middle of a long request can miss the
-list, and hears it on its next direct connection.
-
-*The addresses go first.* A direct connection is faster, and it costs nobody a
-server. So the addresses have a head start of one second, or less when each of
-them has failed by then. Then the phone also tries the relay, goes on with the
-addresses, and takes the first that proves the computer's key. An address that
-drops what it gets, as many routers do, fails after 60 seconds, which is why the
-phone doesn't wait for a failure. The relay's try is part of the 15 seconds after
-which the computer counts as not reached (§6.7). A restore, a join, a pairing and a
-reset use the relay too. While they wait for the app's finder, they try the relay
-again after each of its waits (below), for the same 60 seconds.
-
-*Back to an address.* While the relay carries the connection, the phone dials the
-external address and the local ones again in the cases above, and also once each
-minute: when Ana's router comes back, nothing changes on Ben's phone. Once one
-answers, new requests go to it. The requests under way finish over the relay. The
-finder goes on looking for the computer while the relay carries the connection.
-
-*One connection for each device.* A relay opens few streams for one computer. A
-device uses one of them, and its requests take turns on it, so that a phone that
-fetches covers leaves room for the other devices of the household. The phone keeps
-the connection for its next request for 10 minutes, and the computer keeps it for
-15, where they keep a direct one for one minute and five.
-
-*After an answer of the relay,* the phone leaves the relay alone for a while. That
-wait holds back no address: each try dials those that the phone knows
-([`direct_never_held`](proofs/io/CovenIO/RelayWait.lean)).
-
-| What the phone hears | Its wait for the relay | What ends the wait early |
-|---|---|---|
-| no answer, a failure of the relay, a certificate that isn't the relay's, or that the computer isn't connected there | 1 second, doubled with each such answer up to a minute | the four events below |
-| too many connections from the phone's network, or too many devices at this computer | 1 minute | the four events below |
-| the day's bytes of this computer are used up | until the time that the relay gives; where that is over or missing, as after no answer | nothing |
-| the phone broke the protocol, which is a bug of coven's and goes to the bug sink (§19.1) | 1 hour | nothing |
-
-The four events say that the computer may answer now: the phone's network changed,
-the person retries, the app found the computer, or the person needs it (§6.7).
-Each wait ends with a connection on which the computer proved its key. A try that
-the relay refused counts as one that the computer didn't answer, so the same events
-also end the wait of the pass that it failed
-([`not_reached_ends_early`](proofs/io/CovenIO/RelayWait.lean)).
-
-*Vouches.* A relay can ask that a phone *vouch* for a computer before it passes a
-byte for it: the phone states that this computer may use the relay until a date, and
-the computer has to agree. So the relay is of little use to anybody but the
-households whose app it serves. One phone's vouch lets each device of the household
-through.
-
-Ben's app gives coven a key that the phone's hardware has
-([api.md E5](api.md#e5-storage-and-sync)), and coven does the rest for each open store.
-At home his phone *enrolls* the key at the relay, with the proof of the phone's maker
-that it is a real phone with this app. The phone tells Ana's computer the key's id,
-and asks the relay for a vouch. The relay asks Ana's computer, which has the id from
-a phone of the store and agrees. From then on the phones of the household reach the
-computer through the relay. The relay gives a vouch 90 days, and the phone renews it
-from 60 days before its end, on a connection to the computer. So a phone that Ben
-uses each month keeps it. The phone leaves a day at least between an answer that
-gave it an end and the next renewal: to a phone whose clock is far ahead, those 60
-days seem to have begun as the answer arrives. An end that is over by the phone's
-clock as it arrives counts as no answer. While the list has the mark down, a phone
-neither asks nor renews, and an earlier vouch stands until its end.
-
-One key serves each store on a phone. The relay counts the computers that a phone
-vouches for, and accepts an iPhone's requests in the order of their count alone.
-So one store at a time uses the key, and the app keeps how far the key came at the
-relay. Coven has the app keep *sent* before it sends the enrollment. When the
-answer is lost, even as the app ends, the next try asks the relay whether it has
-the key, and attests another one only when it hasn't.
-
-*Which phones the computer agrees to.* The relay names a phone by the id of its key,
-and history names devices. So a phone gives the computer its id on a connection,
-before each request for a vouch and on each new connection, and the computer takes
-it from a registered device alone. The computer keeps each id with the devices that
-gave it in a file ([Appendix E.13](#e13-the-keeping-computer)), which a reset and a
-restore of the computer leave in place. The computer agrees to an id while a device
-that gave the id is *in*: registered and not gone for good, or replaced by a device
-that is in. So the vouch of a phone that resets itself goes on, though its new
-installation is another device, and it can reset itself through the relay
-([`reset_keeps_place`](proofs/sequence/CovenSequence/RelayAgreement.lean)).
-
-*When the agreement ends.* The relay lists the phones that vouch as the computer
-connects to it and after each change. Once no device that gave a listed id is in,
-the computer withdraws its agreement, and the relay ends the vouch. The computer
-works that out from the list, its file and the history that it applied, so a restart
-between two steps loses nothing
-([`next_list_withdraws`](proofs/sequence/CovenSequence/RelayAgreement.lean)). Ben's
-phone may have no other way to the computer, and learns that it is removed from the
-computer's answer alone (§14.1). So the computer withdraws only once it told each
-device that gave the id that the device is stopped, or once the computer was
-connected to the relay for 10 minutes meanwhile. An awake phone connects within that
-time, as its idle passes are 5 minutes apart (§6.7). A phone that was off for longer
-hears at the relay that the computer isn't there, and learns of its removal on its
-next direct connection. A phone that leaves the store withdraws nothing itself: the
-computer does, as for a removed one. When Ben's phone pairs again meanwhile, it
-vouches at once, and the withdrawal that is still on its way ends nothing of that
-([`last_agreement_stands`](proofs/sequence/CovenSequence/RelayAgreement.lean)).
-
-The answer to an id also says whether the relay lists the phone. A phone whose vouch
-ended early, as after a damaged file, so hears it on its next connection, and asks
-for another one. The relay's answer that the computer isn't there is no sign that the
-vouch ended, as a computer that is off gives the same one. The relay tells the phone
-of a new vouch and sends the computer its new list on two connections, so Ben's phone
-can give its id again before the list is there. The list that the computer has then
-lacks a vouch that stands, and a phone that took this for its end would ask the relay
-twice. So once the computer agreed to a phone, it answers that it can't tell, until a
-list has the phone or the computer withdraws its agreement
-([`standing_vouch_not_denied`](proofs/sequence/CovenSequence/RelayAgreement.lean)).
-
-The phone asks the relay after the computer's answer to its id, and the relay then asks
-the computer. Ben's phone is often at home as Ana turns the relay on, and hears of it at
-once. So the computer begins a try to connect to the relay before it tells the devices
-of the mark. A phone that gives its id during a try gets the answer once the relay's
-first list arrives, once the try ends, or 30 seconds after the try began
-([`marked_phone_finds_computer`](proofs/sequence/CovenSequence/RelayAgreement.lean)).
-Otherwise the relay could tell the phone that the computer isn't there, and the phone
-would ask again a minute later. When Ana turns the relay off and on again, the computer
-leaves the connection that it had and begins a new try, and its answers wait for the new
-try while the old connection still closes. When the computer reads during the wait that
-history stops the phone, the phone hears its stop in place of the answer (§14.2).
-
-A computer with no list from the relay, as while it isn't connected there, also
-answers that it can't tell. After that answer the phone keeps its vouch, and gives its
-id again on its next connection. When the computer fails to keep the id, the phone
-gives the id again on the same connection, after 1 minute, doubled up to an hour.
-
-*After an answer to a phone that asks for a vouch,* the phone waits as the table
-says, and shows the status beside the end of the vouch that it has
-([api.md E4](api.md#e4-reading)):
-
-| Status | What the phone hears | When it asks again |
-|---|---|---|
-| `unanswered` | no answer, a failure of the relay or of the phone's maker, too many connections from its network, that the computer isn't at the relay, or that it disagrees though it has the phone's id; or the phone's store can't read what it kept of the vouch, and the phone asks nobody | after 1 minute, doubled up to an hour. The person's retry and a change of the phone's network end the wait. That the person needs the computer doesn't, since the app says so at each track |
-| `needs_connection` | the computer disagrees, and the phone had no connection to give its id on | on its next connection to the computer, and once a day |
-| `too_many_requests` | the phone asked more often in an hour than the relay allows | at the time that the relay gives |
-| `too_many_computers` | the phone vouches for as many computers as the relay allows at once | after 1 minute, doubled up to an hour, and at the time that the relay gives at the latest. The person's retry ends the wait |
-| `too_many_computers` | the phone has vouched for too many computers in 30 days | at the time that the relay gives |
-| `cannot_attest` | the phone can't attest a key, or the relay takes none of this app on this phone, such as a development build or an unlocked phone | once the app says so, as after an update |
-| `revoked` | the maker of the phone's system revoked its keys | once the app says so |
-| `fault` | the phone broke the protocol or signed wrongly: a bug of coven's, which goes to the bug sink (§19.1) | after an hour |
-
-Coven saves the waits that end at the relay's time alone with the store, so a store
-that opens again asks nothing early. When the relay's time is missing, or over by
-the phone's clock, the phone waits for an hour after too many requests and for a day
-after too many computers in 30 days. When the person deletes a store, its place at
-the relay is free once the computer there withdrew its agreement, which can be 10
-minutes later: the phone asks again soon for that. A key that the relay or the phone
-has lost makes way for another one, once in each try. The phone also attests its key
-once more when the relay refuses the attestation as wrong.
-
-*On the computer* the relay has a wait and a status of its own. The computer's
-sync, whose storage is its own folder, and its direct devices don't wait for the
-relay. The app reads the status
-([api.md E4](api.md#e4-reading)), and the table says when the computer connects
-again:
-
-| Status | Why | When the computer connects again |
-|---|---|---|
-| `open` | devices reach the computer there | |
-| `no_vouch` | no phone vouches for the computer, so the relay passes nothing for it | it stays connected |
-| `over_limit` | the day's bytes are used up, until the time in the status | it stays connected |
-| `unreachable` | the connection ended, or none came about | after 1 second, doubled up to a minute |
-| `blocked` | the relay's owner refuses this computer | each hour |
-| `replaced` | another computer proved the same key, as a copy of this one's disk does | after 10 minutes, so that the two don't replace each other in a loop |
-| `fault` | the relay says that the computer broke the protocol or signed wrongly: a bug of coven's, which goes to the bug sink | each hour |
-
-A change of the network and the person's retry end these waits. One that came while
-the computer was connected ends none that begins later. The day's limit lasts until
-its time also where the computer connects again meanwhile.
-
-*A stranger's stream.* A stream has 30 seconds to present a statement or a code
-that the computer accepts, and then the computer ends it. A direct connection has
-10 (below), and the relay can hold bytes back. So a stranger who knows the
-computer's key takes none of the few streams for long
-([`silent_ends`](proofs/sequence/CovenSequence/ComputerAccess.lean)). A phone that
-presented its pairing code in time waits for Ana's approval as long as it does on a
-direct connection
-([`presented_outlasts_window`](proofs/sequence/CovenSequence/ComputerAccess.lean)).
-When a stream breaks the protocol, the computer ends that stream. The
-others, and the connection to the relay, go on.
-
 **What the computer serves** are the operations of §20.1, on Household's objects
 alone. Reads, listings and uploads go in steps, so one request takes at most one
 8 MiB part in the computer's memory. The limits keep one device from taking the
@@ -14908,9 +14642,8 @@ service from the others:
   other; an exchange in which no byte moves for 60 seconds ends, as a request to
   each provider does (§6.7);
 - a connection has 10 seconds to prove its key, say who it is and be judged, and
-  at most 64 do so at once. A stream through the relay has 30 seconds, and the
-  computer serves at most 16 of them. When the computer hasn't read its history
-  by then, it answers "can't tell now";
+  at most 64 do so at once. When the computer hasn't read its history by then, it
+  answers "can't tell now";
 - the computer's last message on a connection, such as a refusal, has 5 seconds
   to go out and the device to close, however many bytes the device still sends.
 
@@ -16536,11 +16269,10 @@ device consistent with the database.
   when sync last finished, and `_coven_sync_run`, a table the handle stores
   in memory (§4) whose one row contains the facts of the sync it runs: the
   location, whether sync is started, what stops its passes, what the running
-  pass moved, whether sync halted, which kind of address reaches the computer
-  that keeps the store, what the relay said last, and how this device stands
-  as the one that vouches there (§20.2).
-  `coven_retry_effect`, what the person's retry would do (§6.7), reads
-  `_coven_sync_run` alone. Neither is a table, so no trigger follows either.
+  pass moved, whether sync halted and which kind of address reaches the computer
+  that keeps the store (§20.2). `coven_retry_effect`, what the person's
+  retry would do (§6.7), reads `_coven_sync_run` alone. Neither is a table,
+  so no trigger follows either.
 - `coven_files` is coven's own synced table of file records (§17.2): `id`,
   `audience`, `size`, `hash`, `coordinates` and `namespace`, keyed by the
   file's id. Its rows merge like any synced table's, in the merge records of
@@ -16646,7 +16378,6 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_pending` | one record per thing that can't proceed, with the stored object it describes and whether it is about its upload or its downloads, or the move it describes, or the own write a raise wait holds, if any, the text of the error behind it that this run met, and the build of coven that recorded it, numbered in the order the records arose (§19.1) |
 | `_coven_device_reset` | the reset notice with old and new device ids (§19.3) |
 | `_coven_keeping` | the one row of a computer that keeps the store: the transaction of its setup that stores the files of this device here writes it, and a reset and a restore in place write it in the new installation. Staging, reads and the refusals of §20.3 go by it, in each state of the connection |
-| `_coven_relay_vouch` | the one row of a phone that vouches at a relay for the computer that keeps the store: the id of its key there, when the vouch ends, and the limit for which the relay refuses it, with its end. A new installation begins without it and asks for a vouch again, which the relay takes as a renewal (§20.2) |
 | `_coven_device_id_in_use` | the one row a copy writes when it stops because another installation uses its device id: the slot that showed it, kept until a reset or deletion (§19.3) |
 | `_coven_told_stop` | the one row a device writes when the computer that keeps the store tells it that it stopped for good: what stopped it and the slot that did, which the device didn't apply; kept until a reset or deletion (§14.1) |
 | `_coven_sql_versions` | the version of each app collation and deterministic function the store's indexes were last built with, and of the SQLite that last opened the store for writing (§4) |
@@ -16831,8 +16562,6 @@ A member's keys are two key pairs, kept together:
 | Sealing a pairing's handover | anonymous sealed box to the request's sealing key: X25519 with XChaCha20-Poly1305, with its own label |
 | A connection to a computer that keeps a store | TLS 1.3 with an Ed25519 raw public key (RFC 7250) on each end |
 | What a device, a code and a keeping computer say of themselves there | Ed25519 signatures, each with its own label (format.md D15) |
-| How a keeping computer proves its key to a relay, and agrees to a phone's vouch | Ed25519 signatures of the relay's name and its challenge, the second with the phone's id too, each with its own label (format.md D16) |
-| How a phone vouches at a relay | with a key of the phone's hardware, attested by its maker: App Attest on an iPhone, and a key attestation with ECDSA P-256 on Android. The app makes and uses it, over the relay's name, its challenge and the request (format.md D16) |
 | Key introductions | SHA-256 of the key's exact 32 bytes, with a key id from the app's id source |
 | Slot signatures | over the path and a SHA-256 hash of every preceding byte |
 | A file | a random key of its own; its storage name is a new object id from the app's id source (§17.5) |
@@ -16935,32 +16664,6 @@ keys (api.md [E11](api.md#e11-keys-and-secrets)):
 - **Deleting every device secret** removes every listed one, then the list, and
   leaves every store's entries and the person's.
 - **Retries are safe.** Removing an entry that's already absent succeeds.
-
-### D.7 What a relay sees
-
-A relay (§20.2) passes the bytes of a TLS connection whose two ends are Ben's
-phone and Ana's computer. Its owner can learn:
-
-- the computer's public key, which a device names as it asks for the computer. Each
-  store has a key of its own, so the key names one store;
-- that a device connects to that computer, and when. The relay doesn't learn
-  which device or whose: a device's access key and statement are inside the
-  connection, in the encrypted part of the handshake;
-- the network addresses from which the computer and the devices connect;
-- the times and the sizes of the encrypted bytes, from which a person can guess
-  that someone reads a large file;
-- of a phone that vouches (§20.2), the id of its key there and the attestation,
-  which names the app and, on Android, describes the phone. The relay also learns for
-  which computers the phone vouches, until when, and when the computer ends its
-  agreement. The relay can't tell which of the devices that connect is that phone,
-  except from their addresses.
-
-The relay learns no store id, member, name or path, and none of the store's bytes
-in the clear or sealed. It can refuse, delay and cut connections, as each network
-between the two can. A relay can't pose as the computer, since a device accepts
-the key of the store's location alone. The signature with which a computer proves
-its key to a relay names that relay, so a relay that passes it on can't pose as the
-computer at another.
 
 ---
 
@@ -17977,17 +17680,6 @@ listing of the store's objects skips the file: its name is no object's path. A
 file that coven can't read fails `start_serving`: it shows a damaged folder, and
 coven tells Ana so and doesn't write over it.
 
-**The phones' file.** `.coven-relay-phones`, beside it, has the id of each phone's
-key at the relay with the devices that gave it, as JSON (§20.2): `{"phones": {"<64
-hexadecimal digits>": [<device>, …]}}`. The computer writes it, as it writes the
-address list's, before it answers a device that gave an id for which the file lacks
-the device. A write that fails is the device's failure, and the device gives the id
-again with its next try. The same write drops each id whose devices are all out and
-which the relay, as it is connected, doesn't list. The file has nothing of the
-vouches: the relay's list says which there are. When the file is damaged, the
-computer logs that and starts a new one, since each phone gives its id again as it
-connects. A file that coven can't read fails `start_serving`.
-
 **What a crash leaves.** A file in `.coven-staged` has no recording and no
 name, so nothing can refer to it. The first use of the folder after a process
 takes the store's lock deletes those files, before a connection writes there. A
@@ -18019,13 +17711,11 @@ ends. An end that offers less, or no raw key, is refused in the handshake.
 - *Reaching.* A device dials the addresses it knows together, and takes the first
   that proves the key, within 15 seconds. An address that its app finds meanwhile
   joins them. On another network it dials each again, and the 15 seconds begin
-  again. The relay joins them after one second, or once each address has failed
-  (§20.2).
+  again.
 - *Reuse.* A device keeps a connection that has ended an exchange for the next
   one, for up to 60 seconds. The computer closes one that is idle for 5 minutes.
   A device keeps none that it opened on an earlier network, and no external one
-  while a local one is open. Through the relay a device has one connection, which
-  it keeps for up to 10 minutes and the computer for 15.
+  while a local one is open.
 - *Telling the list.* The computer sends its address list on an open connection
   as soon as it waits for that device's next request. Sending it doesn't extend
   the 5 minutes. The device hears it as it arrives, and a connection that the
@@ -18041,7 +17731,7 @@ ends. An end that offers less, or no raw key, is refused in the handshake.
 
 | Failure | Raised when |
 |---|---|
-| `ComputerNotReached` | no address, nor the relay, led to the computer within 15 seconds, and one of them showed that the device has a network |
+| `ComputerNotReached` | no address answered as the computer within 15 seconds, and one of them showed that the device has a network |
 | `Network` | no address showed that the device has a network (§6.7), or the connection broke off |
 | `ComputerUnavailable` | the computer can't judge the device now, or its folder failed the request |
 | `AnotherStore` | the computer with this key serves another store |
@@ -18070,7 +17760,7 @@ Coven is a Cargo workspace. Each crate owns one part of this document:
 | `sqlive-compose-macros` | the `fragment!`, `read!`, `write!` and `choice!` macros, each of which includes the Rust the compiler wrote for its call, and `records!`, which includes the crate's records macro | [sqlive-compose](../crates/sqlive-compose/SPEC.md) §10 |
 | `sqlive-compose` | an app's reads and writes written as SQL fragments and spreads, and the compiler that an app's build script runs: it composes each read and write into one statement, writes each fragment that reads no input as a view of the app's schema, checks each statement against the schema through sqlive-reads' schema probe, builds each read's footprint, writes the types of its parameters and rows and the records its calls declare, and reports each call it compiled with its name, location, SQL and the tables its own SQL reads | [sqlive-compose](../crates/sqlive-compose/SPEC.md) |
 | `coven-foundation` | the clock, the id source, atomic file writes, the store's directory, its lock and the storage folder in it, watching the device's network, reporting a panic in coven's work to the app's bug sink, and a runtime shutting down into a value | §6.7, §7, §10, §19.3, api.md E1, E15 |
-| `coven-crypto` | ciphers, sealed boxes, derived keys, file keys, member keys and their custody, the key pair of a computer that keeps a store, the access pair of a device that connects to it, and the statements that each signs, to a relay too | §12, §13.2, §14.2 |
+| `coven-crypto` | ciphers, sealed boxes, derived keys, file keys, member keys and their custody, the key pair of a computer that keeps a store, the access pair of a device that connects to it, and the statements that each signs | §12, §13.2, §14.2 |
 | `coven-merge` | timestamps, the merged state, the removal rules and lost values, as functions with no I/O | §7, §8, §15 |
 | `coven-format` | the bytes in storage: slots, inner writes, snapshots, file headers and chunks, encoded, decoded and checked, using merge's and crypto's types | format.md |
 | `coven-kept-objects` | the objects in the storage folder of the computer that keeps a store: each file's record or description, making objects from the store's own files, reading them, and what is wrong with the person's originals | §20.3, Appendix E.13 |
@@ -18080,7 +17770,7 @@ Coven is a Cargo workspace. Each crate owns one part of this document:
 | `coven-database-transactions` | the transactions that each open one write and call many domains inside it: a local write and its files, a migration run, a received slot's application, a snapshot's load and write | §4, §6, §16, §17, §18 |
 | `coven-database-owners` | the database's handle, the SQL a write and a read run in, and live queries | §4, §9 |
 | `coven-database` | the one crate that code outside the database depends on: it re-exports the four crates above | §4 |
-| `coven-storage` | each provider, and the operations coven needs from it, including upload sessions; and the server with which a computer that keeps a store serves them, which asks `coven-sync` through the trait `ComputerAccess` whom history lets in; and both sides' connections to a relay between the two | §20, Appendix E |
+| `coven-storage` | each provider, and the operations coven needs from it, including upload sessions; and the server with which a computer that keeps a store serves them, which asks `coven-sync` through the trait `ComputerAccess` whom history lets in | §20, Appendix E |
 | `coven-sync-base` | what the parts of sync share: errors, pending records and retry waits, the sync status, what an operation waits for, bytes kept from storage, and the writing of sealed objects | §5, §6, §10, §11, §19 |
 | `coven-sync-files` | file transfers, pins, the cache and uploads | §17 |
 | `coven-sync-objects` | reading slots, floors and snapshots, and the history the sequence's admin entries make | §5, §12, §13, §16 |
@@ -18149,13 +17839,7 @@ Coven is a Cargo workspace. Each crate owns one part of this document:
 - The one connection that no platform verifier checks is the one to a computer
   that keeps a store. It is no HTTPS: each end shows a raw public key, and the
   device accepts the key of the store's location and no other (§20.2). It
-  trusts no root list, so `deny.toml` needs no exception for it. Through a relay
-  it runs inside an HTTPS connection to the relay, whose certificate the
-  platform's verifier checks as it checks each other one.
-- A connection to a relay is a WebSocket, which begins as an HTTPS request of the
-  reqwest client above. `tokio-tungstenite` frames the bytes from there on. Coven
-  takes none of its features that open a connection, so it brings no TLS and no
-  root list.
+  trusts no root list, so `deny.toml` needs no exception for it.
 - Coven sends its S3 requests with its own client, which has the operations
   coven uses and no others. Its signing, requests and replies are adapted from
   Amazon's SDK for Rust, so coven speaks to S3 as Amazon's client does; each
@@ -18171,8 +17855,7 @@ current time, new ids, and files on disk. Each is used directly in one place
 only:
 
 ```
-network          coven-storage's providers, the relay's among them, and its server of
-                 a kept store
+network          coven-storage's providers and its server of a kept store
 network state    coven-foundation's network watch
 cryptography     coven-crypto
 content digests  coven-crypto and sqlive-reads' schema fingerprint
@@ -18385,11 +18068,6 @@ places that start background work.
 stopping it, including when that owner is dropped. Its start sites are on the same list;
 there is no separate list of lifetime authorities. Only the sync owner starts the
 sync loop, so closing the store stops it, and nothing else can leave one running.
-The server of a kept store starts the work that keeps the connection to the relay,
-and ends it with itself. A device's connection through a relay moves its bytes in
-work of its own, which ends as the connection's user drops it. The task that tends a
-device's connections to the computer also vouches for it at the relay, so closing the
-store ends both.
 
 **One operation owns its state.** State made for one operation, such as a
 snapshot load's staged records, has one holder for the operation's whole
@@ -19036,7 +18714,6 @@ Write-ups explain each model and state its assumptions:
 | A network report ends a wait for the network, at once or after the attempt it arrives during, and keeps its backoff; a wait after a provider's answer and a provider cooldown hold, and repeated reports coalesce. Each report adds at most one start to each wait, so n waits gain at most n per report. The ended wait, saved with no full wait left, reopens due under any wall clock; keeping its full wait would bring it back after the wall clock moved backward | `signal_ends_network_wait`, `signal_during_attempt_wakes`, `signal_keeps_backoff`, `signal_keeps_answered_wait`, `signal_keeps_cooldown`, `signals_coalesce`, `signal_rate`, `signal_waits_rate`, `report_survives_reopen`, `ended_reopens_due`, `kept_wait_returns` | `proofs/io/CovenIO/WaitingNetwork.lean` | §6.7, §21.2 |
 | The person's retry ends every ordinary wait, whatever it names, at once or after the attempt it arrives during, and keeps its backoff, saving the end so a reopen finds the wait due; a provider cooldown holds | `retry_ends_wait`, `retry_during_attempt_wakes`, `retry_keeps_backoff`, `report_survives_reopen`, `retry_keeps_cooldown` | `proofs/io/CovenIO/WaitingNetwork.lean` | §6.7 |
 | *Body.* A computer that the device's search finds, and the person's need of it, end the waits that a network report ends, and leave a wait after an answer. A found computer ends a join's wait too, whatever it names, and keeps its backoff; the other two leave it. Several of them between two attempts end a wait once, and each adds at most one start | `reached_ends_wait`, `reached_keeps_answered_wait`, `found_ends_join_wait`, `found_keeps_join_backoff`, `others_keep_join_wait`, `reached_coalesce`, `reached_rate` | `proofs/io/CovenIO/WaitingNetwork.lean` | §6.7 |
-| *Body.* Whatever the relay answered, a try dials each address that the device knows, and it dials the relay only while the computer's list has it on and its wait is over. A network report, a found computer, the person's need and their retry end the wait after an answer that gives no time, and keep its count. None of them ends a day's limit, which ends at its time, or the hour after a fault. A limit whose time is over counts as no answer. Each of them ends the wait of the pass that the relay failed. An unanswering relay is dialed at most once a minute after six failures | `direct_never_held`, `waiting_dials_direct`, `mark_down_dials_no_relay`, `event_ends_wait`, `event_keeps_count`, `event_keeps_limit`, `event_keeps_fault`, `limit_ends_at_its_time`, `past_limit_waits`, `not_reached_ends_early`, `dial_rate` | `proofs/io/CovenIO/RelayWait.lean` | §20.2 |
 | The person's retry is answered once, by the first pass that begins after the connection's owner acted on it, never by a pass already running, and requests made together share that pass. A pass held by a provider cooldown, or by a failure only the person can clear, answers at once, and the owner answers a request already waiting when the hold begins, running nothing. Stopping answers every waiting request "not syncing" and leaves a running pass to answer its own. From every reachable state, the owner's own steps answer every request | `answer_final`, `pass_answers_acted_on`, `running_pass_skips`, `next_pass_answers`, `concurrent_requests_share`, `held_answers`, `held_runs_no_pass`, `stopped_answers_at_once`, `stop_lets_pass_answer`, `waits_only_while_syncing`, `never_stranded` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
 | What `coven_retry_effect` says the person's retry would do is how a retry made then is answered, decided in the step that takes it: at once with the answer it names, or by the next pass when it names a pass. Only starting, stopping, new credentials and a change of what holds the pass change it | `ask_answers_by_effect`, `effect_answers_at_once`, `effect_pass_runs`, `effect_steady` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
 | Starting sync, started already or not, tries again a failure a person clears: the next pass runs and answers a retry made then. A start made while an attempt runs is not lost when that attempt then fails on such a failure. With no such failure, another start changes nothing, and a failure only an update or a reset can clear lets no pass begin. | `start_retries`, `start_during_pass_retries`, `start_again_keeps`, `start_keeps_final` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
@@ -19227,8 +18904,6 @@ Write-ups explain each model and state its assumptions:
 | The computer that keeps a store serves a request only to a device that the history it applied lets in, or on the paths of a code; once a stop applies, each request of that device gets that answer | `served_is_in_or_code`, `after_a_stop_nothing_else` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §13.2, §14.2 |
 | *Body.* A stop is final: each longer history stops the device too, so the computer reads nothing before it says so; a registered device's stop keeps its kind and its slot | `stop_is_final`, `registered_stop_never_changes` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §14.2 |
 | *Body.* A person whose admission landed is let in, however their invite ended; the computer never says of an approved device that it isn't admitted, since it reads the request's path before history; and it says that it can't tell where it can't read forward | `admitted_gets_in`, `ended_was_never_admitted`, `unread_is_no_refusal` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §13.2, §14.2 |
-| *Body.* A stream that a relay opened gets the answers that a direct connection gets, at each moment. One that presents nothing ends at its window, and one that presented a statement in time doesn't end by its age | `relayed_as_socket`, `silent_ends`, `presented_outlasts_window` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §14.2, §20.2 |
-| *Body.* The computer agrees to a phone's vouch for a device that the applied history has in, and withdraws no agreement to a key with such a device. A phone that resets itself stays in, and a device that is gone for good with none in its place is out. From each state, also with a damaged file, the relay's next list ends the vouch of a key with no device in. A phone that is in and gives its key again after a damaged file keeps its vouch. An agreement after a withdrawal stands. The computer tells no phone that its vouch is over while the vouch stands or the agreement to it is on its way, except where a vouch reaches its end between a list that has it and the relay's receipt of a newer agreement. Once a list had a vouch and a later one hasn't, the phone hears that it is over. A phone that hears of the relay and gives its key gets the answer once the computer is connected there, unless a try ended or took too long, and no answer waits for good. With the mark before the try, or an answer by the list of a connection that is closing, the phone would find nobody at the relay | `agrees_for_a_device_in`, `withdraws_for_none_in`, `given_again_keeps`, `reset_keeps_place`, `stopped_is_out`, `forget_keeps_in`, `next_list_withdraws`, `last_agreement_stands`, `standing_vouch_not_denied`, `ended_vouch_denied`, `marked_phone_finds_computer`, `late_answer_goes_out`, `mark_first_finds_nobody`, `closing_list_finds_nobody` | `proofs/sequence/CovenSequence/RelayAgreement.lean` | §20.2 |
 | *Body.* Reading history before the request's path tells an admitted device that its invite ended, and the device deletes the keys that the admission let in | `forward_first_declines_admitted` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §13.2 |
 | *Body.* A device that replaced its member's pair and lost the reply is let in by the pair it kept, and its old pair records no stop | `replacing_device_keeps_its_way_in` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §12.3 |
 | *Body.* In each history, the device that keeps the store is stopped by its member's new keys or not at all, and its member is active | `keeper_never_removed` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §10.1 |
@@ -19757,10 +19432,7 @@ pass's failure, kept for its retry.
 | `StorageFailure::Stopped(ComputerStop)` | the computer that keeps the store says that history stopped this device, with the kind and the slot; the device records it and stops for good | §14.1, §14.2 |
 | `StorageFailure::NotAdmitted { ended }` | the history of the computer that keeps the store has no admission of this device; `ended` says that the invite or the pairing has ended too | §13.2, §14.2 |
 | `StorageFailure::InviteEnded` | a first join request comes to the computer that keeps the store after the invite or the pairing ended or expired | §13.2 |
-| `ServingError`, `NotServing` | the app starts serving on a device that doesn't keep the store, or the server can't start, saying why, such as `NoRelay`: the relay is turned on and the app named none | §20.2, api.md E5 |
-| `coven_sync_status.relay_limit` | the relay refused this device for a limit of the computer's: the day's bytes, until `relay_until`, or too many devices at once. The requests fail with `ComputerNotReached` while no address answers either | §20.2, api.md E4 |
-| `coven_sync_status.relay_serving` | how the computer that serves a store stands with the relay. None of its values fails a pass | §20.2, api.md E4 |
-| `coven_sync_status.relay_vouch` | how this phone stands as the one that vouches at the relay for the computer that keeps the store. None of its values fails a pass | §20.2, api.md E4 |
+| `ServingError`, `NotServing` | the app starts serving on a device that doesn't keep the store, or the server can't start, saying why | §20.2, api.md E5 |
 | `StorageFailure::ProviderUnavailable` | CloudKit on a platform other than Apple's, or on an Apple OS version without zone sharing | §20.2, E.1 |
 | `ContainerNotFound` | CloudKit's zone is missing, or the storage folder of a store that this computer keeps | §20.3, E.1, E.13 |
 | `StorageFailure::OwnLocationRequired` | at first setup, the location of a store that needs its own (a Dropbox shared folder, a OneDrive folder, or an S3 bucket) holds anything besides the store's own folder and the location marker, or the marker `coven-location` names another store; on reconnecting, restoring or joining, the marker is missing, malformed or names another store | §20.3 |

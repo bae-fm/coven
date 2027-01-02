@@ -55,7 +55,7 @@ impl StoreIntroduction {
 
 /// A failure of this installation's own database or custody, met while it
 /// speaks to the computer.
-pub(super) fn unsaid(error: SyncError) -> StorageError {
+fn unsaid(error: SyncError) -> StorageError {
     match error.bug().cloned() {
         Some(bug) => bug.into(),
         None => StorageFailure::File.with_source(error),

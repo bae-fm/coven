@@ -7,14 +7,14 @@ use coven_foundation::network_watch::{NetworkSource, NetworkWatch, TestNetwork};
 use coven_foundation::task::spawn_owned;
 use tokio::sync::mpsc;
 
-pub(super) const HOME: &str = "192.168.1.20:4710";
-pub(super) const AWAY: &str = "household.example.net:4710";
+const HOME: &str = "192.168.1.20:4710";
+const AWAY: &str = "household.example.net:4710";
 /// Another address on the home network.
-pub(super) const MOVED: &str = "192.168.1.30:4710";
+const MOVED: &str = "192.168.1.30:4710";
 
 /// Where an address leads on a test's network.
 #[derive(Clone)]
-pub(super) enum Lead {
+enum Lead {
     To(Arc<Served>),
     Refuses,
     /// Its name isn't found.
@@ -24,24 +24,24 @@ pub(super) enum Lead {
 }
 
 /// The networks between the phone and the computers, which a test drives.
-pub(super) struct Paths {
+struct Paths {
     leads: watch::Sender<HashMap<&'static str, Lead>>,
     dialed: watch::Sender<Vec<String>>,
 }
 
 impl Paths {
-    pub(super) fn new(leads: &[(&'static str, Lead)]) -> Arc<Self> {
+    fn new(leads: &[(&'static str, Lead)]) -> Arc<Self> {
         let leads = watch::channel(leads.iter().cloned().collect()).0;
         Arc::new(Self { leads, dialed: watch::channel(Vec::new()).0 })
     }
-    pub(super) fn lead(&self, address: &'static str, lead: Lead) {
+    fn lead(&self, address: &'static str, lead: Lead) {
         self.leads.send_modify(|leads| drop(leads.insert(address, lead)));
     }
-    pub(super) fn dials(&self, address: &str) -> usize {
+    fn dials(&self, address: &str) -> usize {
         self.dialed.borrow().iter().filter(|dialed| *dialed == address).count()
     }
     /// Wait until `address` was dialed `times` times.
-    pub(super) async fn dialed(&self, address: &str, times: usize) {
+    async fn dialed(&self, address: &str, times: usize) {
         let mut dialed = self.dialed.subscribe();
         let enough = |dialed: &Vec<String>| dialed.iter().filter(|at| *at == address).count();
         let heard = within(dialed.wait_for(|dialed| enough(dialed) >= times)).await;
@@ -87,7 +87,7 @@ impl ComputerFinder for Finds {
 
 /// How a phone reaches the computer.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Opened {
+enum Opened {
     /// Its store is open.
     Store,
     /// It restores, joins or pairs.
@@ -95,62 +95,25 @@ pub(super) enum Opened {
 }
 
 /// Ana's phone.
-pub(super) struct Phone {
-    pub(super) storage: Arc<StorageConnection>,
-    pub(super) said: Arc<Said>,
-    pub(super) reach: Arc<ComputerReach>,
-    pub(super) network: TestNetwork,
+struct Phone {
+    storage: Arc<StorageConnection>,
+    said: Arc<Said>,
+    reach: Arc<ComputerReach>,
+    network: TestNetwork,
     finds: mpsc::UnboundedSender<ComputerAddress>,
     _watch: NetworkWatch,
 }
 
 impl Phone {
     async fn new(mac: &Mac, paths: &Arc<Paths>, list: AddressList, opened: Opened) -> Self {
-        Self::through(mac, paths, list, opened, None).await
-    }
-
-    /// A phone whose app names `relay`.
-    pub(super) async fn through(
-        mac: &Mac,
-        paths: &Arc<Paths>,
-        list: AddressList,
-        opened: Opened,
-        relay: Option<Relay>,
-    ) -> Self {
-        Self::vouching(mac, paths, list, opened, relay, None).await
-    }
-
-    /// A phone that vouches for the computer at `relay` with `vouching`.
-    pub(super) async fn vouching(
-        mac: &Mac,
-        paths: &Arc<Paths>,
-        list: AddressList,
-        opened: Opened,
-        relay: Option<Relay>,
-        vouching: Option<Vouching>,
-    ) -> Self {
         let network = TestNetwork::new(true, false);
         let bugs: BugSinkRef = mac.bugs.clone();
         let watch = NetworkWatch::start(&NetworkSource::Test(network.clone()), &bugs).unwrap();
         let (finds, found) = mpsc::unbounded_channel();
         let finder = Some(Arc::new(Finds(Mutex::new(Some(found)))) as Arc<dyn ComputerFinder>);
         let reach = match opened {
-            Opened::Store => ComputerReach::of_store(
-                finder,
-                relay,
-                vouching,
-                mac.reports.watch(),
-                watch.view(),
-                mac.clock.clone(),
-                bugs.clone(),
-            ),
-            Opened::Bootstrap => ComputerReach::of_bootstrap(
-                finder,
-                relay,
-                watch.view(),
-                mac.clock.clone(),
-                bugs.clone(),
-            ),
+            Opened::Store => ComputerReach::of_store(finder, watch.view(), bugs.clone()),
+            Opened::Bootstrap => ComputerReach::of_bootstrap(finder, watch.view(), bugs.clone()),
         };
         let (searched, computer) = (reach.clone(), mac.keys.public());
         let search = async move { match searched.look(computer, || {}).await {} };
@@ -163,7 +126,7 @@ impl Phone {
     }
 
     /// Ask the computer for one thing.
-    pub(super) async fn asks(&self) -> Result<(), StorageFailure> {
+    async fn asks(&self) -> Result<(), StorageFailure> {
         match self.storage.status(&slot(1)).await {
             Ok(None) => Ok(()),
             Ok(Some(stored)) => panic!("nobody stored {stored:?}"),
@@ -172,7 +135,7 @@ impl Phone {
     }
 
     /// Wait until `done` says that the way is as the test wants it.
-    pub(super) async fn until(&self, done: impl Fn(&Self) -> bool) {
+    async fn until(&self, done: impl Fn(&Self) -> bool) {
         let mut way = self.reach.follow();
         let waited = async {
             while !done(self) {
@@ -182,25 +145,25 @@ impl Phone {
         within(waited).await.expect("the way changes");
     }
 
-    pub(super) async fn moves_to(&self, route: ComputerRoute) {
+    async fn moves_to(&self, route: ComputerRoute) {
         self.until(|phone| phone.reach.route() == route).await;
     }
 
     /// The address list that the phone has.
-    pub(super) fn list(&self) -> AddressList {
+    fn list(&self) -> AddressList {
         let StorageConfig::OwnComputer { addresses, .. } = self.storage.config() else {
             panic!("a computer's location");
         };
         addresses.expect("the phone knows the addresses")
     }
 
-    pub(super) fn finds(&self, address: &str) {
+    fn finds(&self, address: &str) {
         self.finds.send(address.parse().unwrap()).unwrap();
     }
 }
 
 /// How the Mac serves with these addresses.
-pub(super) fn at(local: &[&str], external: Option<&str>) -> ServingOptions {
+fn at(local: &[&str], external: Option<&str>) -> ServingOptions {
     ServingOptions {
         local: local.iter().map(|text| text.parse().unwrap()).collect(),
         external: external.map(|text| text.parse().unwrap()),

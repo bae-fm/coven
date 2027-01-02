@@ -12,7 +12,6 @@ mod address;
 mod address_list;
 mod client;
 mod dialer;
-pub(crate) mod kept_json;
 mod link;
 mod reach;
 mod server;
@@ -30,6 +29,4 @@ pub use dialer::{ByteStream, ComputerDialer, DialError, TcpDialer};
 pub use reach::{ComputerFinder, ComputerReach, ComputerRoute, FoundAddresses, ReachView};
 pub(crate) use server::saved_addresses;
 pub use server::{ComputerServer, NotServing, Serving, ServingOptions};
-#[cfg(test)]
-pub(crate) use tls::ComputerTls;
 pub(crate) use wire::ComputerAnswer;

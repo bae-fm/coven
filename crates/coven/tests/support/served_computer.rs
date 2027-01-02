@@ -18,7 +18,6 @@ pub(crate) const AWAY: &str = "mac.example.com:4710";
 /// reached at the address that each [`Route`] leads from.
 pub(crate) fn options() -> ServingOptions {
     ServingOptions {
-        relay: false,
         listen: "127.0.0.1:0".parse().unwrap(),
         local: Vec::new(),
         external: Some(AWAY.parse().unwrap()),
@@ -33,6 +32,8 @@ pub(crate) struct Route(pub(crate) Arc<Mutex<Leads>>);
 pub(crate) struct Leads {
     listening: Option<SocketAddr>,
     pub(crate) addresses: Vec<&'static str>,
+    /// How many dials led to the Mac.
+    pub(crate) dialed: usize,
     /// How many dials led nowhere.
     pub(crate) lost: tokio::sync::watch::Sender<usize>,
 }
@@ -42,6 +43,7 @@ impl Default for Route {
         Self(Arc::new(Mutex::new(Leads {
             listening: None,
             addresses: vec![AWAY],
+            dialed: 0,
             lost: tokio::sync::watch::channel(0).0,
         })))
     }
@@ -51,11 +53,12 @@ impl Default for Route {
 impl ComputerDialer for Route {
     async fn dial(&self, address: &ComputerAddress) -> Result<Box<dyn ByteStream>, DialError> {
         let listening = {
-            let leads = self.0.lock().unwrap();
+            let mut leads = self.0.lock().unwrap();
             if !leads.addresses.contains(&address.to_string().as_str()) {
                 leads.lost.send_modify(|lost| *lost += 1);
                 return Err(DialError::Connect(std::io::ErrorKind::ConnectionRefused.into()));
             }
+            leads.dialed += 1;
             leads.listening.expect("the Mac has served the store")
         };
         TcpDialer.dial(&listening.into()).await
@@ -65,12 +68,7 @@ impl ComputerDialer for Route {
 impl Route {
     /// Have the Mac serve the store, and lead to it.
     pub(crate) async fn serve(&self, mac: &CovenHandle) {
-        self.serve_with(mac, options()).await;
-    }
-
-    /// The same, as `options` says.
-    pub(crate) async fn serve_with(&self, mac: &CovenHandle, options: ServingOptions) {
-        let serving = mac.start_serving(options).await.unwrap();
+        let serving = mac.start_serving(options()).await.unwrap();
         self.0.lock().unwrap().listening = Some(serving.listening);
     }
 

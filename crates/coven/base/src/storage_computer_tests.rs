@@ -51,15 +51,7 @@ impl Kept {
         let bugs = store.database.bugs().clone();
         let network = NetworkWatch::start(&source, &bugs).unwrap();
         let finder = Arc::new(Finder(watch::channel(None).0));
-        let reach = ComputerReach::of_store(
-            Some(finder.clone()),
-            None,
-            None,
-            store.waits.network_reports(),
-            network.view(),
-            store.recorder.clone(),
-            bugs,
-        );
+        let reach = ComputerReach::of_store(Some(finder.clone()), network.view(), bugs);
         let key = coven_crypto::ComputerKeys::generate().unwrap().public();
         let (waits, database) = (store.waits.clone(), store.database.clone());
         let computer = AnotherComputer::follow(key, reach, waits, database);

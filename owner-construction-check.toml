@@ -562,11 +562,6 @@ task_types = [
     "coven_storage::computer::client::connections::Lease",
     "coven_storage::computer::client::ArrivingBody",
     "coven_storage::computer::server::connection::Connection",
-    # One WebSocket to the relay, and one stream through it, as its user has it
-    # and as what moves its bytes does (§20.2).
-    "coven_storage::relay::socket::Socket",
-    "coven_storage::relay::lane::RelayedStream",
-    "coven_storage::relay::lane::Lane",
 ]
 internal_dependency_types = ["sqlive::connection::HostSql"]
 closed_session_types = [
@@ -744,7 +739,6 @@ table_macros = [
     "coven_cache_tables",
     "coven_local_bytes_tables",
     "coven_keeping_tables",
-    "coven_relay_vouch_tables",
     "coven_creations_tables",
     "coven_past_changes_tables",
     "coven_changed_rows_tables",
@@ -1326,17 +1320,6 @@ tables = [
 ]
 
 [[database.domains]]
-name = "the vouch at a relay"
-owner = "coven_database_owners::database::StoreDatabase"
-homes = [
-    "crates/coven-database/base/src/relay_vouch.rs",
-    "crates/coven-schema/src/relay_vouch_schema.rs",
-]
-tables = [
-    "_coven_relay_vouch",
-]
-
-[[database.domains]]
 name = "cache"
 owner = "coven_database_owners::database::StoreDatabase"
 # The pins' triggers on the cache keep the pins table, the cache's schema.
@@ -1809,30 +1792,7 @@ tables = [
     "ComputerReach::of_bootstrap",
     "ComputerReach::of_reader",
 ]
-"crates/coven-storage/src/computer/server.rs" = [
-    "ComputerServer::start",
-    "accept",
-    "Relayed::start",
-]
-# How a device reaches the computer through the relay that the app named, with the
-# task that carries each connection; the computer's own socket to the relay; and
-# what opens either over HTTPS (§20.2).
-"crates/coven-storage/src/relay.rs" = ["Relay::named"]
-"crates/coven-storage/src/relay/dialer.rs" = ["RelayDialer::new", "RelayDialer::dial"]
-"crates/coven-storage/src/relay/computer.rs" = ["ServedRelay::new", "RelaySocket::new"]
-# The phone that vouches for the computer, with the state of its tries; and the
-# phones that the computer agrees to, whose file is written on a blocking task.
-"crates/coven-storage/src/relay/phone.rs" = ["Phone::new"]
-"crates/coven-storage/src/computer/client/connections/vouching.rs" = [
-    "Voucher::new",
-    "Voucher::keep_until_no_timer",
-]
-"crates/coven-storage/src/relay/agreements.rs" = [
-    "Agreements::open",
-    "Agreements::keep",
-    "Agreements::reaching",
-]
-"crates/coven-storage/src/providers/https_relays.rs" = ["HttpsRelays::new"]
+"crates/coven-storage/src/computer/server.rs" = ["ComputerServer::start", "accept"]
 # Saving the address list runs on a blocking task to its end, also once the
 # call that changes the list stops waiting.
 "crates/coven-storage/src/computer/server/address_file.rs" = ["numbered"]
@@ -1936,7 +1896,6 @@ tables = [
 # What an installation says of itself to the computer that keeps its store:
 # one per opened installation, and one per connection of a call that connects
 # before its store is published or of a handle that only reads (§20.2).
-"crates/coven-sync/keys/src/vouch_record.rs" = ["StoreVouch::new"]
 "crates/coven-sync/keys/src/introduction.rs" = [
     "StoreIntroduction::new",
     "SessionIntroduction::new",

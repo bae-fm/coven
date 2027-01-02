@@ -5,7 +5,6 @@ import CovenIO.Waiting
 import CovenIO.WaitingEvidence
 import CovenIO.WaitingReopen
 import CovenIO.WaitingNetwork
-import CovenIO.RelayWait
 import CovenIO.RetryAnswer
 import CovenIO.SyncState
 import CovenIO.SyncReach

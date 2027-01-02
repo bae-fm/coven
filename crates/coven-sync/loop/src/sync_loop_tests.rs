@@ -309,38 +309,6 @@ async fn idle_passes_come_at_the_shortest_interval_held() {
     ana.database().close().await.unwrap();
 }
 
-/// While a relay carries the requests, idle passes come every 5 minutes, or at
-/// the interval that an app holds. The first direct path brings back the 30
-/// seconds, counted from the last pass (§6.7).
-#[tokio::test]
-async fn idle_passes_through_a_relay_are_five_minutes_apart() {
-    use std::time::Duration;
-    let group = Group::new();
-    let ana = group.created().await;
-    ana.storage.set_through_relay(true);
-    let mut status = follow(&ana);
-    let (ana_codes, _) = codes(&ana, Keychain::in_memory("relayed-ana").unwrap());
-    let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
-    ana_loop.start().await.unwrap();
-    synced_at(&mut status, 0).await;
-    at(&group, 299);
-    no_pass(&ana, &ana_loop).await;
-    at(&group, 300);
-    synced_at(&mut status, 300).await;
-    let often = ana.state.sync_often(Duration::from_secs(5));
-    at(&group, 305);
-    synced_at(&mut status, 305).await;
-    drop(often);
-    at(&group, 334);
-    no_pass(&ana, &ana_loop).await;
-    ana.storage.set_through_relay(false);
-    no_pass(&ana, &ana_loop).await;
-    at(&group, 335);
-    synced_at(&mut status, 335).await;
-    ana_loop.close().await.unwrap();
-    ana.database().close().await.unwrap();
-}
-
 /// A guard taken well after the last pass runs one at once, since its
 /// interval has passed; one taken during a provider cooldown, such as a
 /// provider's Retry-After arms, waits for the cooldown to end (E5).

@@ -219,29 +219,24 @@ impl DeviceTls {
 
 /// The end of the computer that keeps the store.
 #[derive(Clone)]
-pub(crate) struct ComputerTls(TlsAcceptor);
+pub(super) struct ComputerTls(TlsAcceptor);
 
 impl ComputerTls {
     /// Prove `keys` to the devices that connect.
-    pub(crate) fn new(keys: &ComputerKeys) -> Result<Self, rustls::Error> {
-        Self::speaking(keys, PROTOCOL)
-    }
-
-    /// The same for peers that speak `protocol`.
-    pub(crate) fn speaking(keys: &ComputerKeys, protocol: &[u8]) -> Result<Self, rustls::Error> {
+    pub(super) fn new(keys: &ComputerKeys) -> Result<Self, rustls::Error> {
         let crypto = crypto();
         let own = own_key(&keys.to_pkcs8())?;
         let mut config = ServerConfig::builder_with_provider(crypto.clone())
             .with_protocol_versions(&[&TLS13])?
             .with_client_cert_verifier(Arc::new(SomeDevice(ProvenKey::new(&crypto))))
             .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(own)));
-        config.alpn_protocols = vec![protocol.to_vec()];
+        config.alpn_protocols = vec![PROTOCOL.to_vec()];
         config.send_tls13_tickets = 0;
         Ok(Self(TlsAcceptor::from(Arc::new(config))))
     }
 
     /// Meet a peer over `stream`, and learn the access key it proved.
-    pub(crate) async fn meet<S: ByteStream>(
+    pub(super) async fn meet<S: ByteStream>(
         &self,
         stream: S,
     ) -> io::Result<(server::TlsStream<S>, AccessKey)> {
